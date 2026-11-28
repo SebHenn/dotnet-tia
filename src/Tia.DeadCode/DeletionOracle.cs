@@ -446,6 +446,7 @@ public static class DeletionOracle
 
             var identifier = node switch
             {
+                ExtensionBlockDeclarationSyntax extensionBlock => extensionBlock.Keyword,
                 BaseTypeDeclarationSyntax type => type.Identifier,
                 DelegateDeclarationSyntax @delegate => @delegate.Identifier,
                 MethodDeclarationSyntax method => method.Identifier,
@@ -473,9 +474,24 @@ public static class DeletionOracle
     /// <summary><c>Type.Member(Args)</c> and <c>Ns.Type</c> both reduce to the identifier a declaration carries.</summary>
     private static string SimpleName(string display)
     {
+        // The parameter list is the last parenthesised group, matched from the end: an extension
+        // member's owner is itself spelled with parentheses, `Shims.extension(double).IsNaN(double)`,
+        // and cutting at the first one would leave the name `extension`.
         var name = display;
-        var paren = name.IndexOf('(', StringComparison.Ordinal);
-        if (paren >= 0)
+        if (name.EndsWith(')'))
+        {
+            var close = 0;
+            for (var i = name.Length - 1; i >= 0; i--)
+            {
+                close += name[i] == ')' ? 1 : name[i] == '(' ? -1 : 0;
+                if (close == 0)
+                {
+                    name = name[..i];
+                    break;
+                }
+            }
+        }
+        else if (name.IndexOf('(', StringComparison.Ordinal) is var paren and >= 0)
         {
             name = name[..paren];
         }
@@ -488,10 +504,10 @@ public static class DeletionOracle
         {
             switch (name[i])
             {
-                case '<':
+                case '<' or '(':
                     depth++;
                     break;
-                case '>':
+                case '>' or ')':
                     depth--;
                     break;
                 case '.' when depth == 0:

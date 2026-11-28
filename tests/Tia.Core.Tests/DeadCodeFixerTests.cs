@@ -39,6 +39,31 @@ public sealed class DeadCodeFixerTests
     }
 
     [Fact]
+    public void A_member_of_an_extension_block_is_found_by_its_own_name_not_the_blocks()
+    {
+        var plan = Plan("""
+            public static class Program
+            {
+                public static void Main() { }
+            }
+
+            public static class Shims
+            {
+                extension(double)
+                {
+                    public static bool Used(double x) => true;
+
+                    public static bool Forgotten(double x) => false;
+                }
+            }
+            """, At(12, "Shims.extension(double).Forgotten(double)"));
+
+        Assert.Equal(["Shims.extension(double).Forgotten(double)"], plan.Deleted.Select(f => f.Symbol));
+        Assert.DoesNotContain("Forgotten", plan.Files["Test.cs"], StringComparison.Ordinal);
+        Assert.Contains("Used", plan.Files["Test.cs"], StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Two_findings_in_one_file_are_both_deleted_and_the_file_still_parses()
     {
         var plan = Plan("""
