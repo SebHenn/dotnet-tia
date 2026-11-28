@@ -12,6 +12,7 @@ suite into a missed test.
 
 ### Fixed
 
+- **`dotnet-deadcode`'s `oracle` and `fix` find the members of a C# 14 `extension` block.** They looked for the name `extension` and found nothing, so on Humanizer 5 of 48 findings were never checked and `fix` skipped them. All 48 now are, and all delete cleanly. It changes nothing in `dotnet-tia`'s selection.
 - **`dotnet-deadcode` no longer reports a partial method declaration whose implementation is in another file.** On Humanizer the oracle found one: a declaration implemented by a source generator was reported as unreached, and deleting it broke the generated half (CS0759). It changes nothing in `dotnet-tia`'s selection.
 
 ## [0.11.0] — 2026-11-27
