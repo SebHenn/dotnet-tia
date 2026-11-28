@@ -13,6 +13,32 @@ public sealed class DeadCodeFixerTests
         DeadCodeFixer.Plan(Root, [new OracleProject("P", CompilationHarness.CompileValid(source), [])], findings);
 
     [Fact]
+    public void A_finding_is_not_safe_when_a_low_confidence_finding_that_stays_still_uses_it()
+    {
+        var projects = new[]
+        {
+            new OracleProject("P", CompilationHarness.CompileValid(
+                """
+                public static class Program { public static void Main() { } }
+                public sealed class Dependency { }
+                public sealed class Holder : System.Exception { public Dependency Value; }
+                """), []),
+        };
+        Finding[] findings =
+        [
+            new("Test.cs", 2, "type", "Dependency", "P", "Dependency"),
+            new("Test.cs", 3, "type", "Holder", "P", "Holder", Confidence.Low, "derives from a class in another assembly"),
+        ];
+
+        var left = DeadCodeFixer.Verdicts(Root, projects, findings, includeLowConfidence: false);
+        var all = DeadCodeFixer.Verdicts(Root, projects, findings, includeLowConfidence: true);
+
+        Assert.Equal(["Dependency"], left.Select(verdict => verdict.Finding.Symbol));
+        Assert.Equal(DeletionOutcome.Broken, left[0].Outcome);
+        Assert.All(all, verdict => Assert.Equal(DeletionOutcome.Safe, verdict.Outcome));
+    }
+
+    [Fact]
     public void A_deleted_method_takes_its_doc_comment_and_leaves_the_rest_as_it_was()
     {
         var plan = Plan("""

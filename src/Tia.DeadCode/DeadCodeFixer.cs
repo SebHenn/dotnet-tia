@@ -23,6 +23,28 @@ public sealed record FixPlan(
 /// </remarks>
 public static class DeadCodeFixer
 {
+    /// <summary>
+    /// The oracle's verdict on every finding <c>fix</c> may delete: all of them with
+    /// <paramref name="includeLowConfidence"/>, otherwise the high-confidence ones.
+    /// </summary>
+    /// <remarks>
+    /// A finding left alone is not a companion either. The oracle deletes companions along with a
+    /// break, so a dependent that <c>fix</c> will not delete must not be assumed gone: a type is
+    /// only safe if what still refers to it stays compilable.
+    /// </remarks>
+    public static IReadOnlyList<DeletionVerdict> Verdicts(
+        string root,
+        IReadOnlyList<OracleProject> projects,
+        IReadOnlyList<Finding> findings,
+        bool includeLowConfidence,
+        CancellationToken cancellationToken = default)
+    {
+        var checkable = includeLowConfidence
+            ? findings
+            : findings.Where(finding => finding.Confidence == Confidence.High).ToList();
+        return DeletionOracle.Check(root, projects, checkable, checkable, cancellationToken);
+    }
+
     public static FixPlan Plan(string root, IReadOnlyList<OracleProject> projects, IReadOnlyList<Finding> findings, CancellationToken cancellationToken = default)
     {
         var skipped = new List<(Finding, string)>();
