@@ -96,15 +96,13 @@ public static class FixCommand
             var report = ScanCommand.Scan(root, graph, config, parseResult.GetValue(includePublic) || config.IncludePublic, cancellationToken);
             Console.Out.WriteLine(string.Create(CultureInfo.InvariantCulture, $"{report.Findings.Count:N0} findings; checking each by deleting it..."));
 
-            var checkable = parseResult.GetValue(includeLow)
-                ? report.Findings
-                : report.Findings.Where(finding => finding.Confidence == Confidence.High).ToList();
-            if (checkable.Count < report.Findings.Count)
+            var skipped = parseResult.GetValue(includeLow) ? 0 : report.Findings.Count(finding => finding.Confidence == Confidence.Low);
+            if (skipped > 0)
             {
-                Console.Out.WriteLine(string.Create(CultureInfo.InvariantCulture, $"{report.Findings.Count - checkable.Count:N0} low-confidence findings left alone (--include-low-confidence to fix them)."));
+                Console.Out.WriteLine(string.Create(CultureInfo.InvariantCulture, $"{skipped:N0} low-confidence findings left alone (--include-low-confidence to fix them)."));
             }
 
-            var verdicts = DeletionOracle.Check(root, projects, checkable, report.Findings, cancellationToken);
+            var verdicts = DeadCodeFixer.Verdicts(root, projects, report.Findings, parseResult.GetValue(includeLow), cancellationToken);
             var safe = verdicts.Where(verdict => verdict.Outcome == DeletionOutcome.Safe).Select(verdict => verdict.Finding).ToList();
             var plan = DeadCodeFixer.Plan(root, projects, safe, cancellationToken);
 
