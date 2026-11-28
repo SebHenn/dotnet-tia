@@ -14,6 +14,7 @@ suite into a missed test.
 
 - **`dotnet-deadcode`'s `oracle` and `fix` find the members of a C# 14 `extension` block.** They looked for the name `extension` and found nothing, so on Humanizer 5 of 48 findings were never checked and `fix` skipped them. All 48 now are, and all delete cleanly. It changes nothing in `dotnet-tia`'s selection.
 - **`dotnet-deadcode` no longer reports a partial method declaration whose implementation is in another file.** On Humanizer the oracle found one: a declaration implemented by a source generator was reported as unreached, and deleting it broke the generated half (CS0759). It changes nothing in `dotnet-tia`'s selection.
+- **`dotnet-deadcode` no longer reports an xUnit `[CollectionDefinition]` or NUnit `[SetUpFixture]` type.** A test runner finds them by their attribute and nothing names them. On AutoMapper, `fix` deleted a collection definition, the build then stopped at xUnit1041 in every test class that asked for its fixture, and the oracle had counted it as a warning-only finding. dotnet-tia's selection is unchanged.
 
 ## [0.11.0] — 2026-11-27
 
