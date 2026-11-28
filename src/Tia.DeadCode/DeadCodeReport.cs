@@ -8,7 +8,17 @@ namespace Tia.DeadCode;
 /// <param name="File">Relative to the scanned directory, with forward slashes.</param>
 /// <param name="Kind"><c>type</c>, <c>method</c>, <c>property</c>, <c>event</c> or <c>field</c>.</param>
 /// <param name="Key">The graph's key for the symbol: stable across runs, and what a baseline would hold.</param>
-public sealed record Finding(string File, int Line, string Kind, string Symbol, string Project, string Key);
+/// <param name="Confidence"><see cref="Tia.DeadCode.Confidence.Low"/> when the declaration may be used by reflection, which a reachability sweep cannot see.</param>
+/// <param name="Reason">Why the confidence is low; null when it is high.</param>
+public sealed record Finding(
+    string File,
+    int Line,
+    string Kind,
+    string Symbol,
+    string Project,
+    string Key,
+    [property: JsonConverter(typeof(JsonStringEnumConverter))] Confidence Confidence = Confidence.High,
+    string? Reason = null);
 
 /// <summary>What a scan concluded, in the shape <c>--json</c> writes.</summary>
 /// <param name="Ignored">Findings the config's patterns matched. Counted, so a pattern that grew too wide shows.</param>
@@ -40,7 +50,8 @@ public sealed record DeadCodeReport(
         ReachabilityResult result,
         DeadCodeConfig config,
         int roots,
-        int tests)
+        int tests,
+        IReadOnlyDictionary<string, string>? reflective = null)
     {
         var findings = new List<Finding>();
         var ignored = 0;
@@ -69,6 +80,16 @@ public sealed record DeadCodeReport(
                 config.IgnoreSymbols.Any(pattern => pattern.Matches(node.DisplayName)))
             {
                 ignored++;
+                continue;
+            }
+
+            // A finding is only ever downgraded here: the same declaration is reported either way.
+            string? reason = null;
+            if (reflective is not null &&
+                (reflective.TryGetValue(node.Key, out reason) ||
+                 (node.ContainingTypeKey is { } owner && reflective.TryGetValue(owner, out reason))))
+            {
+                findings.Add(new Finding(file, node.Line, node.Kind.ToString().ToLowerInvariant(), node.DisplayName, node.ProjectName, node.Key, Confidence.Low, reason));
                 continue;
             }
 

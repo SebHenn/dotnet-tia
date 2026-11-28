@@ -27,6 +27,11 @@ public static class FixCommand
             Description = "Also fix public members of libraries that nothing in the solution uses. Callers outside the solution break.",
         };
 
+        var includeLow = new Option<bool>("--include-low-confidence")
+        {
+            Description = "Also check and delete findings a library may use by reflection (a mapped type's members, a scanned class). Tests, not the build, show whether they were used.",
+        };
+
         var dryRun = new Option<bool>("--dry-run")
         {
             Description = "Say what would be deleted and write nothing.",
@@ -41,6 +46,7 @@ public static class FixCommand
         command.Options.Add(path);
         command.Options.Add(solution);
         command.Options.Add(includePublic);
+        command.Options.Add(includeLow);
         command.Options.Add(dryRun);
         command.Options.Add(allowDirty);
 
@@ -90,7 +96,15 @@ public static class FixCommand
             var report = ScanCommand.Scan(root, graph, config, parseResult.GetValue(includePublic) || config.IncludePublic, cancellationToken);
             Console.Out.WriteLine(string.Create(CultureInfo.InvariantCulture, $"{report.Findings.Count:N0} findings; checking each by deleting it..."));
 
-            var verdicts = DeletionOracle.Check(root, projects, report.Findings, report.Findings, cancellationToken);
+            var checkable = parseResult.GetValue(includeLow)
+                ? report.Findings
+                : report.Findings.Where(finding => finding.Confidence == Confidence.High).ToList();
+            if (checkable.Count < report.Findings.Count)
+            {
+                Console.Out.WriteLine(string.Create(CultureInfo.InvariantCulture, $"{report.Findings.Count - checkable.Count:N0} low-confidence findings left alone (--include-low-confidence to fix them)."));
+            }
+
+            var verdicts = DeletionOracle.Check(root, projects, checkable, report.Findings, cancellationToken);
             var safe = verdicts.Where(verdict => verdict.Outcome == DeletionOutcome.Safe).Select(verdict => verdict.Finding).ToList();
             var plan = DeadCodeFixer.Plan(root, projects, safe, cancellationToken);
 

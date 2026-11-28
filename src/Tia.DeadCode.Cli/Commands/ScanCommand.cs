@@ -151,7 +151,16 @@ public static class ScanCommand
         CancellationToken cancellationToken = default)
     {
         var (result, roots) = SweepWithRoots(solutionGraph, includePublic, cancellationToken);
-        return DeadCodeReport.Create(root, solutionGraph.Graph, result, config, roots, solutionGraph.Tests.Count);
+        var reflective = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var project in solutionGraph.Projects)
+        {
+            foreach (var (key, reason) in ReflectionExposure.Of(project.Compilation, cancellationToken))
+            {
+                reflective.TryAdd(key, reason);
+            }
+        }
+
+        return DeadCodeReport.Create(root, solutionGraph.Graph, result, config, roots, solutionGraph.Tests.Count, reflective);
     }
 
     /// <summary>The sweep a scan does, for a caller that wants the reasons and not the report.</summary>
@@ -194,7 +203,7 @@ public static class ScanCommand
             {
                 Console.Out.WriteLine(string.Create(
                     CultureInfo.InvariantCulture,
-                    $"  {finding.Line,5}  {finding.Kind,-8} {finding.Symbol}"));
+                    $"  {finding.Line,5}  {finding.Kind,-8} {finding.Symbol}{(finding.Confidence == Confidence.Low ? $"  (low confidence: {finding.Reason})" : string.Empty)}"));
             }
         }
 
