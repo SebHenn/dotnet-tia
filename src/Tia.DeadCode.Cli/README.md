@@ -28,6 +28,14 @@ Nothing in the loaded solution needs the declaration. It does not mean deleting 
 reflection, serialization and callers outside the solution can still use it. `oracle` and `fix`
 check that the solution still **compiles** without it; neither runs your tests.
 
+A finding carries a confidence. **Low** means a library may use the declaration by reflection: its
+type is passed to a generic method or `typeof` (`CreateMap<Source, Dest>()`, `AddSingleton<T>()`), is
+a base, interface, nested or member type of one that is, or derives from a class in another assembly
+(a framework can find it by scanning). A mapper reads `GetValue1()` as the source of `Value1`, and
+deleting it compiles and fails a test. Low findings are still reported (`--json` has `confidence` and
+`reason`; SARIF level `note`), but `fix` leaves them alone unless you pass `--include-low-confidence`.
+The rule is deliberately wide: it can only lower a finding, never add or remove one.
+
 A GitHub Action wraps `scan` with a baseline and SARIF output: see
 [`deadcode/`](https://github.com/SebHenn/dotnet-tia/tree/main/deadcode) in the repository.
 

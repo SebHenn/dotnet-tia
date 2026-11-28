@@ -16,8 +16,8 @@ public static class Sarif
             results.Add(new JsonObject
             {
                 ["ruleId"] = RuleId,
-                ["level"] = "warning",
-                ["message"] = new JsonObject { ["text"] = $"{finding.Kind} {finding.Symbol} is not reached from an entry point or a test." },
+                ["level"] = finding.Confidence == Confidence.Low ? "note" : "warning",
+                ["message"] = new JsonObject { ["text"] = $"{finding.Kind} {finding.Symbol} is not reached from an entry point or a test.{(finding.Reason is null ? string.Empty : $" Low confidence: {finding.Reason}.")}" },
                 ["locations"] = new JsonArray(new JsonObject
                 {
                     ["physicalLocation"] = new JsonObject
