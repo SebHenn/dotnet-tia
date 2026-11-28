@@ -136,6 +136,28 @@ public static class CompilationRoots
     }
 
     /// <summary>
+    /// Types a test runner finds by reading their attribute, with nothing in the source naming them:
+    /// xUnit's <c>[CollectionDefinition]</c> and NUnit's <c>[SetUpFixture]</c>.
+    /// </summary>
+    /// <remarks>
+    /// Deleting a collection definition compiles until a test class asks for its fixture, and then
+    /// xUnit1041 stops the build; deleting a set-up fixture compiles and silently drops the set-up.
+    /// Rooting a type can only hide a finding, never add one.
+    /// </remarks>
+    public static IEnumerable<string> ReflectionDiscoveredTypes(Compilation compilation, CancellationToken cancellationToken = default)
+    {
+        foreach (var type in ReferenceGraphBuilder.EnumerateSourceTypes(compilation, cancellationToken))
+        {
+            if (type.GetAttributes().Any(attribute => attribute.AttributeClass?.ToDisplayString() is
+                    "Xunit.CollectionDefinitionAttribute" or "NUnit.Framework.SetUpFixtureAttribute") &&
+                SymbolKeys.For(SymbolKeys.Normalize(type)) is { } key)
+            {
+                yield return key;
+            }
+        }
+    }
+
+    /// <summary>
     /// Members, declared on the type or inherited from a base class, that satisfy an interface
     /// declared outside the solution: <c>void IXmlSerializable.WriteXml</c>, or <c>Dispose</c> on a
     /// <c>Base</c> when <c>class Derived : Base, IDisposable</c>.

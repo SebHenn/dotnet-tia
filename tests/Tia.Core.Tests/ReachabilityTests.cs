@@ -290,6 +290,23 @@ public sealed class ReachabilityTests
         Assert.DoesNotContain(with.Unreached, node => node.DisplayName.Contains("TryResolve", StringComparison.Ordinal) && node.FilePath!.EndsWith("Catalog.cs", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public void A_collection_definition_a_test_runner_finds_by_attribute_is_never_reported()
+    {
+        var compilation = CompilationHarness.Compile(
+            "TestAsm",
+            ("/repo/Xunit.cs", "namespace Xunit { public sealed class CollectionDefinitionAttribute : System.Attribute { public CollectionDefinitionAttribute(string name) { } } }"),
+            ("/repo/Collection.cs", "[Xunit.CollectionDefinition(\"Database\")] internal sealed class DatabaseCollection { }"),
+            ("/repo/Program.cs", "public static class Program { public static void Main() { } }"));
+        var graph = CompilationHarness.BuildGraph(compilation);
+
+        var without = Reachability.Sweep(graph, Reachability.EntryPoints(graph));
+        var with = Reachability.Sweep(graph, Reachability.EntryPoints(graph).Concat(CompilationRoots.ReflectionDiscoveredTypes(compilation)));
+
+        Assert.Contains(without.Unreached, node => node.DisplayName == "DatabaseCollection");
+        Assert.DoesNotContain(with.Unreached, node => node.DisplayName == "DatabaseCollection");
+    }
+
     private static (Tia.Core.Model.ImpactGraph Graph, ReachabilityResult Result) Sweep(string source)
     {
         var graph = CompilationHarness.BuildGraph(CompilationHarness.CompileValid(source));
