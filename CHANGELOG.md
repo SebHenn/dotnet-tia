@@ -10,6 +10,10 @@ suite into a missed test.
 
 ## [Unreleased]
 
+### Fixed
+
+- **`dotnet-deadcode` no longer reports a partial method declaration whose implementation is in another file.** On Humanizer the oracle found one: a declaration implemented by a source generator was reported as unreached, and deleting it broke the generated half (CS0759). It changes nothing in `dotnet-tia`'s selection.
+
 ## [0.11.0] — 2026-11-27
 
 ### Added

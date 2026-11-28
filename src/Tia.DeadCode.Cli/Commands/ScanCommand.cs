@@ -170,6 +170,7 @@ public static class ScanCommand
             roots.UnionWith(CompilationRoots.AssemblyAttributes(project.Compilation));
             roots.UnionWith(CompilationRoots.ExternalInterfaceImplementations(project.Compilation, cancellationToken));
             roots.UnionWith(CompilationRoots.PairedOperators(project.Compilation, cancellationToken));
+            roots.UnionWith(CompilationRoots.PartialMethodDeclarations(project.Compilation, cancellationToken));
 
             // A library's public members are called by assemblies that are not in the solution.
             // An executable's and a test project's are called by nobody.
