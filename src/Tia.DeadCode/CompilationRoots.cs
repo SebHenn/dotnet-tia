@@ -109,6 +109,33 @@ public static class CompilationRoots
     }
 
     /// <summary>
+    /// Partial method declarations whose implementation is written in another file - usually a
+    /// source generator's output - which is not part of what a finding could delete.
+    /// </summary>
+    /// <remarks>
+    /// A generator emits the implementation against this declaration, so deleting the declaration
+    /// leaves the generated half with nothing to implement (CS0759) whether or not any caller is
+    /// left. Rooting it can only hide a finding, never add one. An implementation in the same file
+    /// is deleted together with its declaration by the fixer, so it is not rooted.
+    /// </remarks>
+    public static IEnumerable<string> PartialMethodDeclarations(Compilation compilation, CancellationToken cancellationToken = default)
+    {
+        foreach (var type in ReferenceGraphBuilder.EnumerateSourceTypes(compilation, cancellationToken))
+        {
+            foreach (var method in type.GetMembers().OfType<IMethodSymbol>())
+            {
+                if (method.PartialImplementationPart is { } implementation &&
+                    method.Locations.FirstOrDefault(location => location.IsInSource) is { SourceTree: { } declared } &&
+                    implementation.Locations.Any(location => location.SourceTree != declared) &&
+                    SymbolKeys.For(SymbolKeys.Normalize(method)) is { } key)
+                {
+                    yield return key;
+                }
+            }
+        }
+    }
+
+    /// <summary>
     /// Members, declared on the type or inherited from a base class, that satisfy an interface
     /// declared outside the solution: <c>void IXmlSerializable.WriteXml</c>, or <c>Dispose</c> on a
     /// <c>Base</c> when <c>class Derived : Base, IDisposable</c>.

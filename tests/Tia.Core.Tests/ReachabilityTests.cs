@@ -273,6 +273,23 @@ public sealed class ReachabilityTests
         Assert.DoesNotContain(Reachability.Sweep(graph, roots).Unreached, node => node.DisplayName.Contains("operator", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public void A_partial_method_declaration_implemented_in_another_file_is_never_reported()
+    {
+        var compilation = CompilationHarness.Compile(
+            "TestAsm",
+            ("/repo/Catalog.cs", "internal static partial class Catalog { internal static void Touch() { } private static partial bool TryResolve(string owner, out int value); }"),
+            ("/repo/Catalog.g.cs", "internal static partial class Catalog { private static partial bool TryResolve(string owner, out int value) { value = 0; return true; } }"),
+            ("/repo/Program.cs", "public static class Program { public static void Main() => Catalog.Touch(); }"));
+        var graph = CompilationHarness.BuildGraph(compilation);
+
+        var without = Reachability.Sweep(graph, Reachability.EntryPoints(graph));
+        var with = Reachability.Sweep(graph, Reachability.EntryPoints(graph).Concat(CompilationRoots.PartialMethodDeclarations(compilation)));
+
+        Assert.Contains(without.Unreached, node => node.DisplayName.Contains("TryResolve", StringComparison.Ordinal) && node.FilePath!.EndsWith("Catalog.cs", StringComparison.Ordinal));
+        Assert.DoesNotContain(with.Unreached, node => node.DisplayName.Contains("TryResolve", StringComparison.Ordinal) && node.FilePath!.EndsWith("Catalog.cs", StringComparison.Ordinal));
+    }
+
     private static (Tia.Core.Model.ImpactGraph Graph, ReachabilityResult Result) Sweep(string source)
     {
         var graph = CompilationHarness.BuildGraph(CompilationHarness.CompileValid(source));
