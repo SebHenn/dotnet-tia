@@ -16,6 +16,10 @@ suite into a missed test.
 - **`dotnet-deadcode` no longer reports a partial method declaration whose implementation is in another file.** On Humanizer the oracle found one: a declaration implemented by a source generator was reported as unreached, and deleting it broke the generated half (CS0759). It changes nothing in `dotnet-tia`'s selection.
 - **`dotnet-deadcode` no longer reports an xUnit `[CollectionDefinition]` or NUnit `[SetUpFixture]` type.** A test runner finds them by their attribute and nothing names them. On AutoMapper, `fix` deleted a collection definition, the build then stopped at xUnit1041 in every test class that asked for its fixture, and the oracle had counted it as a warning-only finding. dotnet-tia's selection is unchanged.
 
+### Added
+
+- **`dotnet-deadcode` findings carry a confidence.** A declaration a library may read by reflection (its type goes to a generic method or `typeof`, or is a base, nested or member type of one that does, or derives from a class in another assembly) is **low** confidence, with a `reason`. `scan` still reports it (`--json` gains `confidence` and `reason`, SARIF uses level `note`), and `fix` leaves it alone unless given `--include-low-confidence`. On AutoMapper, deleting every finding failed 78 tests; deleting the high-confidence ones fails none. dotnet-tia's selection is unchanged.
+
 ## [0.11.0] — 2026-11-27
 
 ### Added
