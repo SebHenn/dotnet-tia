@@ -324,6 +324,30 @@ Cache the `.tia` directory against the base branch in CI and add a `dotnet tia g
 
 Never commit the cache. A graph file that git tracks is neither read nor written: it came from someone else's build, and the diff never shows `.tia/` changing. `tia` says so and rebuilds. When `tia` creates the cache directory, it writes a `.gitignore` containing `*` into it.
 
+## Also in this repository: dotnet-deadcode
+
+A second tool, `dotnet-deadcode`, built on the same graph. It finds declarations, package and
+project references and `.cs` files that nothing in a solution needs, marking everything reachable
+from the entry points and the tests, so code used only by other dead code is found too.
+
+```
+dotnet tool install -g dotnet-deadcode
+dotnet-deadcode scan --path . --solution MySolution.slnx
+```
+
+It is versioned and released separately (`deadcode-v*` tags). What it claims is narrower than what
+it can be trusted with, and it says so:
+
+- `oracle` and `fix` delete findings and check that the solution still **compiles**. Neither runs
+  your tests. Measured against a test run, deleting every finding on AutoMapper broke 78 tests,
+  because a mapper reads members by name.
+- A finding is "nothing in the solution needs it", not "safe to delete": reflection, serialization
+  and callers outside the solution can still use it.
+- A solution that did not load in full is refused (exit 2), never reported clean.
+
+See [`src/Tia.DeadCode.Cli/README.md`](src/Tia.DeadCode.Cli/README.md) and the GitHub Action in
+[`deadcode/`](deadcode/).
+
 ## What this does not do yet
 
 Being honest about the edges, because over-claiming is what discredits these tools. The full list,
@@ -339,6 +363,8 @@ src/
   Tia.Workspace/    MSBuildWorkspace loading, the analysis pipeline, the validation harnesses
   Tia.Frameworks/   test discovery and the filter dialects
   Tia.Cli/          System.CommandLine host, `dotnet tia`
+  Tia.DeadCode/     dead-code finder: reachability sweep, oracle, fixer
+  Tia.DeadCode.Cli/ `dotnet-deadcode`
 tests/
   Tia.Core.Tests/        engine unit tests over in-memory compilations
   Tia.Integration.Tests/ end-to-end selection over the fixture solution, real git and real MSBuild
