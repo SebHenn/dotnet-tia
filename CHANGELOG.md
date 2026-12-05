@@ -10,6 +10,10 @@ suite into a missed test.
 
 ## [Unreleased]
 
+## [0.12.0] — 2026-12-03
+
+Every change here is in `dotnet-deadcode`. `dotnet-tia` selects exactly what 0.11.0 selects.
+
 ### Fixed
 
 - **`dotnet-deadcode fix` no longer deletes a type that a low-confidence finding it leaves alone still uses.** The check assumed every finding would be deleted, so on FluentValidation `fix` removed types still referenced from code it kept and the build failed. It now checks against what it will actually delete.
@@ -1488,7 +1492,8 @@ you: **HTTP route dispatch is a known miss** (use `shadow` before trusting selec
 application rather than a library), selection is only coarsely type-aware, cache granularity is per
 project rather than per document, and only C# is analysed.
 
-[Unreleased]: https://github.com/SebHenn/dotnet-tia/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/SebHenn/dotnet-tia/compare/v0.12.0...HEAD
+[0.12.0]: https://github.com/SebHenn/dotnet-tia/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/SebHenn/dotnet-tia/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/SebHenn/dotnet-tia/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/SebHenn/dotnet-tia/compare/v0.8.0...v0.9.0
