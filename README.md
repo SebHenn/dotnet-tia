@@ -224,6 +224,44 @@ would otherwise repeat. Changing it runs everything, and every file it ignores i
 See [`docs/usage.md`](docs/usage.md) for the full option list, [`tia.json`](docs/usage.md#tiajson)
 and the CI recipe.
 
+### Probe switches: skipping reflection widening and narrowing to a module
+
+Two environment variables exist for controlled experiments on large repositories, where the
+reflection-driven widening (see `ReflectionSeeder`) dominates selection:
+
+| Variable | Effect |
+|---|---|
+| `TIA_SKIP_REFLECTION=1` | Skips seeding of reflecting members entirely: selection is the plain impact walk from the changed symbols. Faster and narrower, but unsound where types are built by reflection or serializers. |
+| `TIA_SKIP_SERIALIZERS=1` | With the above: also drops serializer-driven records from seeding, leaving only direct reflection sites. |
+| `TIA_ENTITY_MODULE_MAP=<path>` | With the above: narrows the selection further, to the test projects of the module whose entities the diff touched (below). |
+
+The narrow-to-module switch reads a JSON map of entity and configuration files to test-project
+names, generated from repository conventions rather than maintained by hand:
+
+```console
+dotnet tia entity-map --out .tia/entity-module-map.json
+TIA_SKIP_REFLECTION=1 TIA_ENTITY_MODULE_MAP=.tia/entity-module-map.json dotnet tia analyze -b main
+```
+
+The generator maps a file under `src/<Core DataAccess>/Models/<Domain>/` to the module whose slug
+matches the domain directory (`Models/Orders/Order.cs` → `src/modules/orders`), a file under
+`src/<Core DataAccess>/Configuration/<Domain>/` through the entity named by its
+`IEntityTypeConfiguration<T>` argument, and — where modules own their entities — files in a
+module's `.Domain.Entities` namespace to their own module. A module's scope is its `*.Tests`
+projects. Example:
+
+```json
+{
+  "src/Quirco.Cvs.DataAccess/Models/Orders/Order.cs": ["Quirco.Orders.Tests"],
+  "src/Quirco.Cvs.DataAccess/Configuration/Orders/OrderConfiguration.cs": ["Quirco.Orders.Tests"]
+}
+```
+
+The narrowing is deliberately conservative: a diff that touches even one file the map does not
+name — a `DbContext`, a handler, anything outside the convention — leaves the selection exactly
+as the analysis computed it, and an unreadable map costs a note in the report rather than an
+error. Without `TIA_SKIP_REFLECTION` the map is ignored; the default mode never changes.
+
 ## Does it actually pay off?
 
 Only if your suite is slow enough. Analysis costs wall-clock too, so a selective run beats a full one only when `full suite > analysis / (1 - selected fraction)`. `tia` prints that threshold on every run:

@@ -57,5 +57,6 @@ public static class Program
             McpCommand.Create(options),
             HookCommand.Create(options),
             InitCommand.Create(options),
+            EntityMapCommand.Create(options),
         };
 }

@@ -319,6 +319,10 @@ public sealed class SolutionAnalyzer(AnalysisOptions options, WorkspaceSource? w
         var widenedProjects = SelectionReporter.ExpandToDependents(descriptors, changes.ProjectWide);
         var selected = TestSelection.InRunOrder(allTests, traversal, widenedProjects);
 
+        // Probe switch, after the widened seed and before alwaysRun: the map may drop tests the
+        // analysis selected, but never adds one, so what the repository asked for still runs.
+        var entityModuleNarrowings = ApplyEntityModuleMap(diff, changes, selected);
+
         // After everything the change reached, which keeps the run order's meaning: these are here
         // because the repository asked, not because anything connects them to the diff.
         var alwaysRun = ConfigRules.AlwaysRun(config, allTests, selected);
@@ -344,7 +348,7 @@ public sealed class SolutionAnalyzer(AnalysisOptions options, WorkspaceSource? w
 
         var report = built with
         {
-            Widenings = [.. built.Widenings, .. AlwaysRunWidenings(alwaysRun)],
+            Widenings = [.. built.Widenings, .. entityModuleNarrowings, .. AlwaysRunWidenings(alwaysRun)],
             UntestedChanges = [.. untestedKeys.Select(key => DescribeUntested(graph, key)).OrderBy(u => u.Symbol, StringComparer.Ordinal)],
             UncheckedChanges = uncheckedChanges,
             UnanalysedTestProjects = unanalysed,
@@ -387,6 +391,50 @@ public sealed class SolutionAnalyzer(AnalysisOptions options, WorkspaceSource? w
         Environment.GetEnvironmentVariable("TIA_SKIP_SERIALIZERS") is not ("1" or "true")
             ? reflections
             : [.. reflections.Where(r => !r.Record.Description.Contains("Serializ", StringComparison.OrdinalIgnoreCase))];
+    /// <summary>
+    /// Probe switch: when <c>TIA_SKIP_REFLECTION</c> is on and <see cref="EntityModuleMap.EnvVar"/>
+    /// names a map file, a diff that consists entirely of mapped entity and configuration files
+    /// narrows the selection to those files' test projects; anything else - a DbContext, a
+    /// handler, one unmapped file - leaves the selection exactly as the analysis computed it. The
+    /// map is an optimization: unreadable, it costs a note and no filtering; wrong about a file,
+    /// it costs the file's mapping, never soundness of the unfiltered default.
+    /// </summary>
+    private List<WideningEvent> ApplyEntityModuleMap(DiffResult diff, SymbolChangeSet changes, List<TestMethod> selected)
+    {
+        var narrowings = new List<WideningEvent>();
+        if (!SkipReflectionSeeding ||
+            Environment.GetEnvironmentVariable(EntityModuleMap.EnvVar) is not { Length: > 0 } mapPath)
+        {
+            return narrowings;
+        }
+
+        var map = EntityModuleMap.Load(mapPath, out var error);
+        if (map is null)
+        {
+            changes.Notes.Add($"entity-module map '{mapPath}' unreadable ({error}); selection left unfiltered");
+            return narrowings;
+        }
+
+        var changedFiles = diff.Files.Where(f => f.IsCSharp).Select(f => f.Path).ToList();
+        if (changedFiles.Count == 0 || map.ScopeFor(changedFiles) is not { } scope)
+        {
+            return narrowings;
+        }
+
+        var before = selected.Count;
+        selected.RemoveAll(test => !scope.Contains(test.ProjectName));
+        if (selected.Count == before)
+        {
+            return narrowings;
+        }
+
+        changes.Notes.Add($"entity-module map narrowed selection from {before} to {selected.Count} test(s)");
+        narrowings.Add(new WideningEvent(
+            "EntityModuleMap",
+            changedFiles.Count == 1 ? changedFiles[0] : $"{changedFiles.Count} mapped files",
+            $"narrowed {before} -> {selected.Count}; scope: {string.Join(", ", scope.OrderBy(p => p, StringComparer.Ordinal))}"));
+        return narrowings;
+    }
 
     private UntestedChange DescribeUntested(ImpactGraph graph, string key)
     {
