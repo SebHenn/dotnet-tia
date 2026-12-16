@@ -307,7 +307,9 @@ public sealed class SolutionAnalyzer(AnalysisOptions options, WorkspaceSource? w
 
         var selector = new ImpactSelector(typeFlow);
         var traversal = _clock.Time(nameof(PhaseTimings.SelectionSeconds),
-            () => ReflectionSeeder.Seed(selector, graph, reflections, changes, cancellationToken));
+            () => SkipReflectionSeeding
+                ? selector.Traverse(graph, changes.Keys, cancellationToken)
+                : ReflectionSeeder.Seed(selector, graph, ProbeReflections(reflections), changes, cancellationToken));
 
         if (typeFlow is not null)
         {
@@ -364,6 +366,27 @@ public sealed class SolutionAnalyzer(AnalysisOptions options, WorkspaceSource? w
         alwaysRun
             .GroupBy(t => t.ProjectName, StringComparer.Ordinal)
             .Select(g => new WideningEvent("AlwaysRun", g.Key, $"{g.Count()} test(s) named by alwaysRun in {_configPath}"));
+
+    /// <summary>
+    /// Probe switch: when the environment sets <c>TIA_SKIP_REFLECTION=1</c>, the always-impacted
+    /// seeding of reflecting members is skipped entirely, so a controlled experiment can measure
+    /// selection without the reflection widening. The default (unset) keeps the
+    /// sound-by-construction behavior described in <see cref="ReflectionSeeder"/>.
+    /// </summary>
+    private static bool SkipReflectionSeeding =>
+        Environment.GetEnvironmentVariable("TIA_SKIP_REFLECTION") is "1" or "true";
+
+    /// <summary>
+    /// Probe switch: when the environment sets <c>TIA_SKIP_SERIALIZERS=1</c>, serializer-driven
+    /// records (the <see cref="ReflectionScanner"/> serializer findings, whose descriptions name
+    /// the serializer APIs) are excluded from seeding, leaving only the direct reflection sites.
+    /// No-op when reflection seeding is already skipped.
+    /// </summary>
+    private static IReadOnlyList<(string Project, ReflectionRecord Record)> ProbeReflections(
+        IReadOnlyList<(string Project, ReflectionRecord Record)> reflections) =>
+        Environment.GetEnvironmentVariable("TIA_SKIP_SERIALIZERS") is not ("1" or "true")
+            ? reflections
+            : [.. reflections.Where(r => !r.Record.Description.Contains("Serializ", StringComparison.OrdinalIgnoreCase))];
 
     private UntestedChange DescribeUntested(ImpactGraph graph, string key)
     {
