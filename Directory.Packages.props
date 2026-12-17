@@ -48,7 +48,7 @@
       (MSBL001) unless it is referenced explicitly with ExcludeAssets="runtime".
     -->
     <PackageVersion Include="Microsoft.NET.StringTools" Version="$(MicrosoftBuildVersion)" />
-    <PackageVersion Include="System.CommandLine" Version="3.0.0" />
+    <PackageVersion Include="System.CommandLine" Version="3.0.1" />
   </ItemGroup>
 
   <ItemGroup Label="Test">
