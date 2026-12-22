@@ -120,6 +120,41 @@ public sealed class MutationHarnessTests
         Assert.Contains("Ghost.Tests", message, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// The gate's one defect is a test the selection left out, so a repeat run may only clear a
+    /// candidate it actually watched pass: the heap-limit test failed once and passed again (#256),
+    /// and that is a flake, not a miss.
+    /// </summary>
+    [Fact]
+    public void A_candidate_that_passes_when_the_mutation_is_run_again_is_cleared_and_named()
+    {
+        var repeat = new SuiteRun(
+            [("App.Tests", "App.Tests.CounterTests.Decrements")], [], ["App.Tests"], [], []);
+
+        var (confirmed, unconfirmed) = MutationHarness.ConfirmMisses(
+            [("App.Tests", "App.Tests.CounterTests.Decrements"), ("App.Tests", "App.Tests.HeapTests.Allocates")],
+            repeat);
+
+        Assert.Equal(["App.Tests.CounterTests.Decrements"], confirmed.Select(c => c.Test));
+        Assert.Equal(["App.Tests.HeapTests.Allocates"], unconfirmed);
+    }
+
+    /// <summary>
+    /// A repeat that could not read the project says nothing about the candidate, and an unproven
+    /// clearance is how a gate starts missing misses.
+    /// </summary>
+    [Fact]
+    public void A_candidate_stays_a_miss_when_the_repeat_could_not_observe_its_project()
+    {
+        var repeat = new SuiteRun([], ["App.Tests"], [], ["App.Tests"], []);
+
+        var (confirmed, unconfirmed) = MutationHarness.ConfirmMisses(
+            [("App.Tests", "App.Tests.CounterTests.Decrements")], repeat);
+
+        Assert.Single(confirmed);
+        Assert.Empty(unconfirmed);
+    }
+
     [Fact]
     public void A_failing_test_outside_the_selection_is_a_miss()
     {
