@@ -613,7 +613,7 @@ public sealed class MutationHarness(AnalysisOptions options, Action<string>? log
                 return ProjectGranularitySample(sample, report, suite, unfiltered);
             }
 
-            var misses = new List<string>();
+            var candidates = new List<(string Project, string Test)>();
 
             foreach (var (project, test) in suite.Failures)
             {
@@ -625,9 +625,23 @@ public sealed class MutationHarness(AnalysisOptions options, Action<string>? log
 
                 if (!IsSelected(test, selected))
                 {
-                    misses.Add(test);
+                    candidates.Add((project, test));
                 }
             }
+
+            // Run again, same mutation, only the projects a candidate came from. A test the
+            // mutation really broke fails again; one that fails once and passes on the repeat
+            // (the heap-limit test did, on an unmutated tree too, #256) is not evidence about the
+            // selection. Only reached when a candidate exists, so a passing gate pays nothing.
+            var unconfirmed = new List<string>();
+            if (candidates.Count > 0)
+            {
+                var repeatProjects = testProjects.Where(p => candidates.Any(c => c.Project == p.Name)).ToList();
+                var repeat = RunFullSuite(repeatProjects, _testMode, budget, heapLimit, cancellationToken);
+                (candidates, unconfirmed) = ConfirmMisses(candidates, repeat);
+            }
+
+            var misses = candidates.Select(c => c.Test).ToList();
 
             return sample with
             {
@@ -636,6 +650,7 @@ public sealed class MutationHarness(AnalysisOptions options, Action<string>? log
                 SelectedTests = report.SelectedTests,
                 TotalTests = report.TotalTests,
                 Misses = misses,
+                Unconfirmed = unconfirmed,
                 FirstFailurePosition = FirstFailureAt(ordered, suite.Failures),
                 OrderedTests = ordered.Count,
             };
@@ -649,6 +664,41 @@ public sealed class MutationHarness(AnalysisOptions options, Action<string>? log
             await File.WriteAllBytesAsync(file, source.Bytes, CancellationToken.None).ConfigureAwait(false);
             MutationSentinel.Clear(sentinel);
         }
+    }
+
+    /// <summary>
+    /// Splits candidate misses by what a second run of their projects, under the same mutation,
+    /// showed: the ones that failed again, which stay misses, and the ones that passed.
+    /// </summary>
+    /// <remarks>
+    /// A candidate stays a miss unless the repeat observed its project and the test did not fail.
+    /// A repeat that timed out, ran out of memory or produced no TRX proves nothing, and an
+    /// unproven clearance is how a gate starts missing misses. What this can still clear is a real
+    /// miss that fails only some of the time, which is why every cleared test is reported by name
+    /// and never dropped silently.
+    /// </remarks>
+    internal static (List<(string Project, string Test)> Confirmed, List<string> Unconfirmed) ConfirmMisses(
+        IReadOnlyList<(string Project, string Test)> candidates,
+        SuiteRun repeat)
+    {
+        var failedAgain = new HashSet<(string, string)>(repeat.Failures);
+        var confirmed = new List<(string Project, string Test)>();
+        var unconfirmed = new List<string>();
+
+        foreach (var candidate in candidates)
+        {
+            var observed = !repeat.Unobserved.Contains(candidate.Project, StringComparer.Ordinal);
+            if (observed && !failedAgain.Contains(candidate))
+            {
+                unconfirmed.Add(candidate.Test);
+            }
+            else
+            {
+                confirmed.Add(candidate);
+            }
+        }
+
+        return (confirmed, unconfirmed);
     }
 
     private SuiteRun RunFullSuite(

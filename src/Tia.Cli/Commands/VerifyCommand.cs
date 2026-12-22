@@ -149,6 +149,7 @@ public static class VerifyCommand
                         result.Usable,
                         result.Skipped,
                         result.Misses,
+                        result.Unconfirmed,
                         // The sample indices, not a count: the count is the headline, and the
                         // indices are what a reader needs next to find which mutations they were.
                         Unobserved = unobserved.Select(s => s.Index),
@@ -167,6 +168,7 @@ public static class VerifyCommand
                             s.SelectedTests,
                             s.TotalTests,
                             s.Misses,
+                            s.Unconfirmed,
                             s.FirstFailurePosition,
                             s.OrderedTests,
                             s.SkipReason,
@@ -215,10 +217,22 @@ public static class VerifyCommand
                         Console.Out.WriteLine($"    [{sample.Index}] skip  {sample.SkipReason}");
                         break;
                 }
+
+                // Said on its own line whatever the sample's outcome: a test the repeat run cleared
+                // is the gate being talked out of a miss, and that must stay countable.
+                if (sample.Unconfirmed.Count > 0)
+                {
+                    Console.Out.WriteLine($"    [{sample.Index}] FLAKY {sample.Unconfirmed.Count} unselected test(s) failed once and passed when the same mutation was run again, so they are not counted as misses:");
+                    foreach (var test in sample.Unconfirmed.Take(10))
+                    {
+                        Console.Out.WriteLine($"            - {test}");
+                    }
+                }
             }
 
             Console.Out.WriteLine();
             Console.Out.WriteLine($"  {result.Usable} usable sample(s), {result.Skipped} skipped, {result.Misses} miss(es)"
+                                  + (result.Unconfirmed > 0 ? $", {result.Unconfirmed} cleared by the repeat run (FLAKY)" : string.Empty)
                                   + (result.TimedOut > 0 ? $", {result.TimedOut} timed out" : string.Empty)
                                   + (result.OutOfMemory > 0 ? $", {result.OutOfMemory} ran out of memory" : string.Empty));
 

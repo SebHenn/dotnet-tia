@@ -64,6 +64,12 @@ public sealed record MutationSample
     public IReadOnlyList<string> Misses { get; init; } = [];
 
     /// <summary>
+    /// Tests that failed unselected once and passed when the same mutation was run again. Not
+    /// misses, and not hidden: a reader should see how often the gate is being talked out of one.
+    /// </summary>
+    public IReadOnlyList<string> Unconfirmed { get; init; } = [];
+
+    /// <summary>
     /// Where the earliest failing test sits in the order the selection would run in, one-based, or
     /// zero when nothing failed.
     /// </summary>
@@ -102,6 +108,12 @@ public sealed record MutationHarnessResult(IReadOnlyList<MutationSample> Samples
     public int OutOfMemory => Samples.Count(s => s.Outcome == SampleOutcome.OutOfMemory);
 
     public int Misses => Samples.Sum(s => s.Misses.Count);
+
+    /// <summary>
+    /// Unselected failures the repeat run cleared. Not part of the gate, so it has to be countable
+    /// somewhere: a total that climbs is the sign the repeat is talking the gate out of real misses.
+    /// </summary>
+    public int Unconfirmed => Samples.Sum(s => s.Unconfirmed.Count);
 
     /// <summary>
     /// Usable samples whose mutation broke no test at all.

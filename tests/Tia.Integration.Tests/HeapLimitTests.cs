@@ -231,9 +231,10 @@ public sealed class HeapLimitTests(XunitFixtureRepository repository) : IDisposa
         Environment.SetEnvironmentVariable(SuiteRunner.HeapLimitVariable, null);
 
         SuiteRun run;
+        var log = new List<string>();
         try
         {
-            run = new SuiteRunner(repository.Root).RunAll(
+            run = new SuiteRunner(repository.Root, log.Add).RunAll(
                 projects,
                 TestCommandBuilder.ModeOf(report),
                 timeout: TimeSpan.FromMinutes(5),
@@ -245,7 +246,19 @@ public sealed class HeapLimitTests(XunitFixtureRepository repository) : IDisposa
             Environment.SetEnvironmentVariable(SuiteRunner.HeapLimitVariable, inherited);
         }
 
-        Assert.Equal(["Fixtures.Tests"], run.OutOfMemory);
+        // Two ways the limit shows. The host reports the exception, or it is killed on reaching the
+        // limit before anything is written: both leave the project unobserved and its exit code
+        // non-zero. A run the limit did not touch finishes, passes and is observed, which neither
+        // way allows. The second was seen on a CI runner (#256) with nothing else to go on, so the
+        // message carries what the run said.
+        var evidence = $"OutOfMemory=[{string.Join(", ", run.OutOfMemory)}] Unobserved=[{string.Join(", ", run.Unobserved)}] " +
+                       $"FailedProjects=[{string.Join(", ", run.FailedProjects)}] TimedOut=[{string.Join(", ", run.TimedOut)}] " +
+                       $"Failures={run.Failures.Count}; log: {string.Join(" | ", log)}";
+
+        Assert.True(
+            run.OutOfMemory.Contains("Fixtures.Tests") ||
+            (run.Unobserved.Contains("Fixtures.Tests") && run.FailedProjects.Contains("Fixtures.Tests")),
+            "the limited run neither reported running out of memory nor died of it: " + evidence);
         Assert.Contains("Fixtures.Tests", run.Unobserved);
         Assert.Empty(run.TimedOut);
         Assert.Empty(run.Failures);

@@ -406,6 +406,8 @@ baseline, then read the result.
 | `watch --once` | as `analyze`, or as `run` with `--run` | as `analyze`, or as `run` with `--run` · **2** nothing to analyse, with or without `--once` |
 | `stats` | always | only on a usage error |
 
+`verify` runs the projects of an unselected failure a second time with the same mutation, and counts it as a miss only if it fails again. A test that passes the second time is printed as `FLAKY` and listed under `unconfirmed` in `--json`; it is not a miss, but it is not hidden. A repeat that could not read the project (a timeout, out of memory, no TRX) clears nothing.
+
 `verify` and `shadow` distinguish "a test was missed" from "nothing could be concluded" because the
 two call for different responses, and a caller that cannot tell "safe" from "could not tell" is back
 to guessing. `verify` refusing to start - a dirty tree, a solution with no test projects, a runner

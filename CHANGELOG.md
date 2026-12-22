@@ -10,6 +10,10 @@ suite into a missed test.
 
 ## [Unreleased]
 
+### Fixed
+
+- **`verify --mutate` runs the projects again before calling an unselected failure a miss.** A failing test the selection left out is repeated, with the same mutation in place, in the projects it came from. One that fails again is a miss, as before. One that passes the second time is listed as `FLAKY` (and as `unconfirmed` in `--json`) and is not counted, and one whose project the repeat could not read stays a miss. The nightly gate failed on `HeapLimitTests`, a test that fails now and then on an unmutated tree too ([#256](https://github.com/SebHenn/dotnet-tia/issues/256)). This can only clear a miss that fails some of the time, which is why each cleared test is named.
+
 ## [0.12.0] — 2026-12-03
 
 Every change here is in `dotnet-deadcode`. `dotnet-tia` selects exactly what 0.11.0 selects.
