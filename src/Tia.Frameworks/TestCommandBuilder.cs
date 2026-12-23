@@ -20,6 +20,9 @@ namespace Tia.Frameworks;
 /// </remarks>
 public static class TestCommandBuilder
 {
+    /// <summary>The RunSettings entry that makes VSTest fail a run in which no test was found.</summary>
+    internal const string NoMatchIsAnError = "RunConfiguration.TreatNoTestsAsError=true";
+
     public static IReadOnlyList<string> Build(
         ProjectSelection project,
         DotnetTestMode mode,
@@ -41,15 +44,22 @@ public static class TestCommandBuilder
     /// the command would fail to start, or on another platform run with a filter no runner was
     /// meant to see inline.
     /// </param>
+    /// <param name="requireTests">
+    /// Make a VSTest run fail when its filter matches no test (<see cref="NoMatchIsAnError"/>).
+    /// False for one invocation standing in for several target frameworks
+    /// (<see cref="FoldedProjects"/>), which may include a framework that lacks the selected tests.
+    /// Run settings and a framework the caller chose are recognised here, not by the caller.
+    /// </param>
     public static IReadOnlyList<string> Build(
         ProjectSelection project,
         DotnetTestMode mode,
         IReadOnlyList<string> passthrough,
         IReadOnlyList<string> filterArguments,
         string? trxDirectory = null,
-        FilterFiles? filterFiles = null)
+        FilterFiles? filterFiles = null,
+        bool requireTests = false)
     {
-        var arguments = BuildWithoutReport(project, mode, passthrough, filterArguments, filterFiles);
+        var arguments = BuildWithoutReport(project, mode, passthrough, filterArguments, filterFiles, requireTests);
 
         if (trxDirectory is null || !project.WritesTrx)
         {
@@ -91,7 +101,8 @@ public static class TestCommandBuilder
         DotnetTestMode mode,
         IReadOnlyList<string> passthrough,
         IReadOnlyList<string> filterArguments,
-        FilterFiles? filterFiles)
+        FilterFiles? filterFiles,
+        bool requireTests)
     {
         ArgumentNullException.ThrowIfNull(project);
         ArgumentNullException.ThrowIfNull(filterArguments);
@@ -155,6 +166,24 @@ public static class TestCommandBuilder
             runnerArguments.AddRange(filterArguments);
         }
 
+        // VSTest exits 0 when a filter matches nothing, so a test name or filter term that is
+        // wrong in any way reads as a green run: the selection ran, and ran no test. The setting
+        // turns that into a failure. The Testing Platform already exits non-zero on zero tests,
+        // with code 8. Left alone, because zero tests may then be the user's own doing:
+        // - a RunSettings file, whose own TestCaseFilter is ANDed with ours and may exclude every
+        //   selected test, and which may set this very option;
+        // - a framework the caller chose, which may not contain the tests selected for another;
+        // - a setting the caller gave inline.
+        // One case stays: a selected test that produces no test case at all, such as a data
+        // source that yields no rows, matches nothing and now fails. That cannot be told from a
+        // wrong name.
+        if (requireTests && filtered && runner == TestRunner.VsTest &&
+            !project.HasRunSettings && !NamesRunSettings(passthrough) && !NamesFramework(passthrough) &&
+            !passthrough.Any(a => a.Contains("TreatNoTestsAsError", StringComparison.OrdinalIgnoreCase)))
+        {
+            runnerArguments.Add(NoMatchIsAnError);
+        }
+
         if (runnerArguments.Count > 0 || separator >= 0)
         {
             arguments.Add("--");
@@ -186,6 +215,23 @@ public static class TestCommandBuilder
     /// name, and folding two instances there would report one framework's failures as the other's.
     /// </para>
     /// </remarks>
+    /// <summary>
+    /// The projects <see cref="Coalesce"/> folds into one invocation: those with more than one
+    /// selected instance. Such an invocation runs every framework the project declares, including
+    /// one that selected nothing and may not contain the selected tests, so matching no test there
+    /// is not a mistake.
+    /// </summary>
+    public static IReadOnlySet<string> FoldedProjects(IReadOnlyList<ProjectSelection> selected)
+    {
+        ArgumentNullException.ThrowIfNull(selected);
+
+        return selected
+            .GroupBy(p => p.ProjectPath, StringComparer.OrdinalIgnoreCase)
+            .Where(group => group.Count() > 1)
+            .Select(group => group.Key)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+    }
+
     public static IReadOnlyList<ProjectSelection> Coalesce(IReadOnlyList<ProjectSelection> projects)
     {
         ArgumentNullException.ThrowIfNull(projects);
@@ -233,6 +279,14 @@ public static class TestCommandBuilder
     /// Whether the caller's arguments already choose a framework. Only those before a <c>--</c>
     /// reach <c>dotnet test</c> itself; anything after belongs to the test runner.
     /// </summary>
+    private static bool NamesRunSettings(IReadOnlyList<string> passthrough) =>
+        passthrough.TakeWhile(a => a != "--").Any(a =>
+            a is "-s" or "--settings" ||
+            a.StartsWith("--settings=", StringComparison.Ordinal) ||
+            a.StartsWith("--settings:", StringComparison.Ordinal) ||
+            a.StartsWith("-s:", StringComparison.Ordinal) ||
+            a.StartsWith("-s=", StringComparison.Ordinal));
+
     private static bool NamesFramework(IReadOnlyList<string> passthrough) =>
         passthrough.TakeWhile(a => a != "--").Any(a =>
             a is "-f" or "--framework" ||

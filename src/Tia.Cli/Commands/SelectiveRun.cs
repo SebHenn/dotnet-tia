@@ -84,7 +84,9 @@ public static class SelectiveRun
 
         // One invocation per multi-targeted project wherever its frameworks selected the same
         // tests, rather than one per framework that each ran all of them (#67).
-        var projects = TestCommandBuilder.Coalesce([.. report.Projects.Where(p => p.SelectedTests > 0)]).ToList();
+        var selectedProjects = report.Projects.Where(p => p.SelectedTests > 0).ToList();
+        var projects = TestCommandBuilder.Coalesce(selectedProjects).ToList();
+        var foldedFrameworks = TestCommandBuilder.FoldedProjects(selectedProjects);
 
         // A VSTest filter in a file arrives as --settings, and the caller's own --settings would
         // have to give way to it. Theirs wins, and the project runs whole, as any filter this long
@@ -228,7 +230,9 @@ public static class SelectiveRun
             {
                 // A wave of a project that otherwise runs whole still has a filter to pass.
                 var invoked = w == 0 && divided is not null && !project.Filtered ? project with { Filtered = true } : project;
-                var arguments = TestCommandBuilder.Build(invoked, mode, settings.Passthrough, waves[w], projectTrx, filterFiles);
+
+                var requireTests = !(project.TargetFramework is null && foldedFrameworks.Contains(project.ProjectPath));
+                var arguments = TestCommandBuilder.Build(invoked, mode, settings.Passthrough, waves[w], projectTrx, filterFiles, requireTests);
 
                 output.Line($"  > {TestCommandBuilder.Describe(arguments)}");
                 output.Line(string.Empty);

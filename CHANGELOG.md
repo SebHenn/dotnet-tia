@@ -10,6 +10,10 @@ suite into a missed test.
 
 ## [Unreleased]
 
+### Fixed
+
+- **`tia run` no longer reports a green run when its filter matched no test.** VSTest exits 0 when a filter matches nothing, so a test name that tia emitted differently from the one the runner reports (a parameterised NUnit fixture is one such case, still open) read as a pass that had run nothing. A filtered VSTest project now runs with `RunConfiguration.TreatNoTestsAsError=true` after `--`, and fails when no test ran. It is not added for the Testing Platform (it already exits 8 on zero tests), for a multi-framework project run as one invocation, or when you gave your own `--settings` or `-f`, the project names a RunSettings file, or you set `TreatNoTestsAsError` yourself. A selected test that produces no test case at all, such as a data source that yields no rows, now fails the run too. Which tests run is unchanged.
+
 ## [0.13.0] — 2026-12-23
 
 `dotnet-tia` selects exactly what 0.12.0 selects.
