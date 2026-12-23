@@ -53,13 +53,17 @@ Three, all from `ci.yml`:
 | `build and test (windows-latest)` | push and pull request |
 | `dogfood tia on its own diff` | pull request only |
 
-`build and test (macos-latest)` runs on every pull request and is **not required**. It was, until
-2026-12-23, when GitHub's macOS arm64 runners were short of capacity: the job was cancelled after
+`build and test (macos-15-intel)` runs on every pull request and is **not required**. The leg used
+to be `macos-latest` (arm64) and required, until 2026-12-23, when GitHub's macOS arm64 runners were
+short of capacity: the job was cancelled after
 about 15 minutes without a runner ("The job was not acquired by Runner of type hosted even after
 multiple attempts") on 7 of 45 recent runs and on 4 of 6 over two days, which blocked merges with no
 test having run and no bypass actor to get past it. A red macOS job that ran steps is still a failure:
 read it before merging. A cancelled one with no steps is the shortage; rerun it with
-`gh run rerun <run> --failed`, and make it required again once cancellations stop.
+`gh run rerun <run> --failed`, and make it required again once cancellations stop. The Intel image is the last x86 macOS one GitHub
+offers and is expected to be retired in 2027 (unchecked when this was written): when it goes, move
+the leg back to `macos-latest`. One run on it passed in 18.5 minutes after 5.5 in the queue; arm64
+usually takes 10 to 12.
 
 These went on a few hours after the rest of the ruleset. GitHub Actions was down when `main` was
 first protected, and a required check that *cannot* report does not fail a pull request — it blocks
