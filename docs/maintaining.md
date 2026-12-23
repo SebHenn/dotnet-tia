@@ -45,14 +45,21 @@ Rebase merging is disabled at the repository level, and `delete_branch_on_merge`
 
 ### Required status checks
 
-Four, all from `ci.yml`:
+Three, all from `ci.yml`:
 
 | Check | Runs on |
 |---|---|
 | `build and test (ubuntu-latest)` | push and pull request |
 | `build and test (windows-latest)` | push and pull request |
-| `build and test (macos-latest)` | push and pull request |
 | `dogfood tia on its own diff` | pull request only |
+
+`build and test (macos-latest)` runs on every pull request and is **not required**. It was, until
+2026-12-23, when GitHub's macOS arm64 runners were short of capacity: the job was cancelled after
+about 15 minutes without a runner ("The job was not acquired by Runner of type hosted even after
+multiple attempts") on 7 of 45 recent runs and on 4 of 6 over two days, which blocked merges with no
+test having run and no bypass actor to get past it. A red macOS job that ran steps is still a failure:
+read it before merging. A cancelled one with no steps is the shortage; rerun it with
+`gh run rerun <run> --failed`, and make it required again once cancellations stop.
 
 These went on a few hours after the rest of the ruleset. GitHub Actions was down when `main` was
 first protected, and a required check that *cannot* report does not fail a pull request — it blocks
@@ -92,8 +99,6 @@ gh api -X PUT repos/SebHenn/dotnet-tia/rulesets/20553088 --input - <<'JSON'
         "required_status_checks": [
           { "context": "build and test (ubuntu-latest)" },
           { "context": "build and test (windows-latest)" },
-          { "context": "build and test (macos-latest)" },
-          { "context": "the packed tool installs on an SDK-9 machine" },
           { "context": "dogfood tia on its own diff" }
         ]
       }
