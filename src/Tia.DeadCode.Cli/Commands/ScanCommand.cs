@@ -192,7 +192,15 @@ public static class ScanCommand
             }
         }
 
-        return (Reachability.Sweep(graph, roots, cancellationToken), roots.Count);
+        var compilations = solutionGraph.Projects.Select(project => project.Compilation).ToList();
+        var named = TestClassFields.NamesGivenToAttributes(compilations, cancellationToken);
+        var released = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var compilation in compilations)
+        {
+            released.UnionWith(TestClassFields.Unnamed(compilation, named, cancellationToken));
+        }
+
+        return (Reachability.Sweep(graph, roots, released, cancellationToken), roots.Count);
     }
 
     private static void Print(DeadCodeReport report)

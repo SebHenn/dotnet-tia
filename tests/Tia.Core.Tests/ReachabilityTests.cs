@@ -17,6 +17,49 @@ public sealed class ReachabilityTests
         return [.. Reachability.Sweep(graph, roots).Unreached.Select(node => node.DisplayName)];
     }
 
+    /// <summary>
+    /// The graph makes every field of a test class a dependency of its tests, so an unused one was
+    /// never reported (three NodaTime fields maintainers deleted). Released only when nothing names
+    /// it: a data source is found by the string an attribute carries, and a test that reads a field
+    /// keeps it.
+    /// </summary>
+    [Fact]
+    public void An_unused_field_of_a_test_class_is_reported_unless_an_attribute_names_it_or_a_test_reads_it()
+    {
+        var compilation = CompilationHarness.CompileValid(CompilationHarness.NUnitShim + """
+            namespace NUnit.Framework
+            {
+                [System.AttributeUsage(System.AttributeTargets.Method, AllowMultiple = true)]
+                public class TestCaseSourceAttribute : System.Attribute { public TestCaseSourceAttribute(string name) { } }
+            }
+            namespace App.Tests
+            {
+                public class SampleTests
+                {
+                    internal static readonly int[] NamedData = { 1 };
+                    internal static readonly int[] ReadData = { 2 };
+                    internal static readonly int[] Forgotten = { 3 };
+
+                    [NUnit.Framework.Test]
+                    [NUnit.Framework.TestCaseSource("NamedData")]
+                    public void Reads(int value) => System.GC.KeepAlive(ReadData);
+                }
+            }
+            """);
+        var graph = CompilationHarness.BuildGraph(compilation);
+        var tests = new Tia.Frameworks.TestDiscoverer().Discover(compilation, "App.Tests", Tia.Core.Model.TestFramework.NUnit, graph);
+        var roots = tests.SelectMany(test => new[] { test.SymbolKey, test.ClassKey }).ToList();
+
+        var named = TestClassFields.NamesGivenToAttributes([compilation]);
+        var released = TestClassFields.Unnamed(compilation, named).ToHashSet(StringComparer.Ordinal);
+
+        var kept = Reachability.Sweep(graph, roots).Unreached.Select(node => node.DisplayName).Where(name => name.StartsWith("SampleTests.", StringComparison.Ordinal));
+        var releasing = Reachability.Sweep(graph, roots, released).Unreached.Select(node => node.DisplayName).Where(name => name.StartsWith("SampleTests.", StringComparison.Ordinal));
+
+        Assert.Empty(kept);
+        Assert.Equal(["SampleTests.Forgotten"], releasing);
+    }
+
     [Fact]
     public void A_member_the_runtime_calls_through_an_interface_outside_the_solution_lives_with_its_type()
     {

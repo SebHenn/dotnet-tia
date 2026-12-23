@@ -85,12 +85,29 @@ public static class Reachability
             .Where(node => node.Kind == SymbolNodeKind.Method && SymbolKeys.SimpleNameOf(node.Key) is "Main" or "{Main}$")
             .Select(node => node.Key);
 
-    public static ReachabilityResult Sweep(ImpactGraph graph, IEnumerable<string> roots, CancellationToken cancellationToken = default)
+    /// <param name="releasedFixtureFields">
+    /// Fields a test class carries that the graph ties to its tests only through the fixture rule
+    /// (see <see cref="TestClassFields"/>). The edge from such a field to a test is not followed, so
+    /// the field is live only when something else reaches it.
+    /// </param>
+    public static ReachabilityResult Sweep(
+        ImpactGraph graph,
+        IEnumerable<string> roots,
+        IReadOnlySet<string>? releasedFixtureFields = null,
+        CancellationToken cancellationToken = default)
     {
         var uses = new Dictionary<string, List<string>>(StringComparer.Ordinal);
         var calledFromOutside = new Dictionary<string, List<string>>(StringComparer.Ordinal);
         foreach (var (referenced, dependent, kind) in graph.Edges)
         {
+            // Only the fixture edge and nothing else: a test that reads the field also has an
+            // ordinary edge to it, and the two are merged into one kind that is no longer equal to
+            // Fixture, so that test keeps the field.
+            if (kind == EdgeKind.Fixture && releasedFixtureFields?.Contains(referenced) == true)
+            {
+                continue;
+            }
+
             // A member leading into one of its type's hubs is one that code outside the solution
             // calls on an instance: an override of a BCL virtual, an implementation of a BCL
             // interface, something a serializer reads. The impact engine asks where such an

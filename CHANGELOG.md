@@ -10,6 +10,10 @@ suite into a missed test.
 
 ## [Unreleased]
 
+### Changed
+
+- **`dotnet-deadcode` reports a field of a test class that nothing reads.** The graph ties every field of a test class to its tests, because a changed initialiser has to rerun the class, so an unused one was never reported. The finder now drops that tie for a field that no attribute names by a string (`[TestCaseSource("X")]`, `[MemberData("X")]`), has no attribute of its own and is not a constant. A test that reads the field keeps it, and properties are untouched. `dotnet-tia`'s selection is unchanged. On the benchmark corpus this adds three findings (two in NodaTime, one in MassTransit), each a field that is declared and never used, and removes none.
+
 ### Fixed
 
 - **`tia server` no longer reports itself busy for a moment after it has answered.** It cleared its busy flag after sending the reply, so a `status` asked as the answer arrived could still read busy. `Analyses_that_arrive_together_are_all_served_in_turn` tripped on it once on Windows in the nightly of 2026-12-23.
