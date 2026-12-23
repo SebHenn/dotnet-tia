@@ -10,6 +10,10 @@ suite into a missed test.
 
 ## [Unreleased]
 
+## [0.13.0] — 2026-12-23
+
+`dotnet-tia` selects exactly what 0.12.0 selects.
+
 ### Changed
 
 - **`dotnet-deadcode` reports a field of a test class that nothing reads.** The graph ties every field of a test class to its tests, because a changed initialiser has to rerun the class, so an unused one was never reported. The finder now drops that tie for a field that no attribute names by a string (`[TestCaseSource("X")]`, `[MemberData("X")]`), has no attribute of its own and is not a constant. A test that reads the field keeps it, and properties are untouched. `dotnet-tia`'s selection is unchanged. On the benchmark corpus this adds three findings (two in NodaTime, one in MassTransit), each a field that is declared and never used, and removes none.
@@ -1501,7 +1505,8 @@ you: **HTTP route dispatch is a known miss** (use `shadow` before trusting selec
 application rather than a library), selection is only coarsely type-aware, cache granularity is per
 project rather than per document, and only C# is analysed.
 
-[Unreleased]: https://github.com/SebHenn/dotnet-tia/compare/v0.12.0...HEAD
+[Unreleased]: https://github.com/SebHenn/dotnet-tia/compare/v0.13.0...HEAD
+[0.13.0]: https://github.com/SebHenn/dotnet-tia/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/SebHenn/dotnet-tia/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/SebHenn/dotnet-tia/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/SebHenn/dotnet-tia/compare/v0.9.0...v0.10.0
