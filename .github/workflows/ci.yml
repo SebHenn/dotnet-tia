@@ -26,7 +26,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        # macOS runs on the Intel image. The arm64 one (macos-latest) was cancelled without a runner on 7 of
+        # 45 runs and on 4 of the last 6 (2026-12-22/23); the Intel pool got one in 5.5 minutes. See
+        # docs/maintaining.md before switching back.
+        os: [ubuntu-latest, windows-latest, macos-15-intel]
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -57,11 +60,11 @@ jobs:
       # 3m12s and 3m02s; macOS 5m51s and 7m49s as one, 6m25s as two - inside its own noise. That
       # leg also keeps the plain `dotnet test` path exercised.
       - name: Integration tests, as two processes
-        if: matrix.os != 'macos-latest'
+        if: matrix.os != 'macos-15-intel'
         run: dotnet msbuild tests/integration-shards.proj -m
 
       - name: Integration tests, as one process
-        if: matrix.os == 'macos-latest'
+        if: matrix.os == 'macos-15-intel'
         run: dotnet test tests/Tia.Integration.Tests --no-build --configuration Release
 
       # Without this a failing leg reports a count and nothing else: the assertion messages go to
