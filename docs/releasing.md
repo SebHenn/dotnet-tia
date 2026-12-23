@@ -176,7 +176,7 @@ alone and scans this repository with it (which must report `0 unreached of`), th
 same `release` environment approval. It makes no GitHub release.
 
 `dotnet-deadcode` 0.10.0 was published on 2026-11-26 without a package readme, which nuget.org does
-not let anyone add afterwards; the readme ships with the next version. Two things outside the
+not let anyone add afterwards; 0.11.0 and later carry one. Two things outside the
 repository are in place and must stay so:
 
 1. **A trusted publishing policy on nuget.org for `dotnet-deadcode`**, pinned to the workflow file
