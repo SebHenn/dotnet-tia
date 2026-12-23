@@ -331,6 +331,27 @@ public sealed class SelectionTests(XunitFixtureRepository repository) : IDisposa
     }
 
     [Fact]
+    public async Task A_selection_whose_filter_matches_no_test_fails_the_run_instead_of_passing_it()
+    {
+        // VSTest exits 0 when a filter matches nothing. A test name that is wrong in any way - a
+        // parameterised fixture reported under a different name than tia emits - used to read as
+        // a green run that had run nothing.
+        repository.Edit("Fixtures.Core/Counter.cs", "public int Decrement() => --_value;", "public int Decrement() => _value -= 1;");
+
+        var report = await repository.AnalyzeAsync();
+        var project = report.Projects.Single(p => p.Name == "Fixtures.NUnitTests");
+        var mode = Tia.Frameworks.TestCommandBuilder.ModeOf(report);
+
+        int Exit(IReadOnlyList<string> filter) => Tia.Core.Infrastructure.ProcessRunner.Run(
+            "dotnet",
+            Tia.Frameworks.TestCommandBuilder.Build(project, mode, [], filter, requireTests: true),
+            repository.Root).ExitCode;
+
+        Assert.Equal(0, Exit(project.FilterArguments));
+        Assert.NotEqual(0, Exit(["--filter", "FullyQualifiedName~Fixtures.NUnitTests.NoSuchFixture.NoSuchTest"]));
+    }
+
+    [Fact]
     public async Task An_NUnit_SetUp_method_reaches_every_test_in_its_class()
     {
         // Nothing calls CreateCounter; only the fixture edge connects it to the tests it serves.

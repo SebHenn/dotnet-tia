@@ -432,6 +432,62 @@ public sealed class TestCommandBuilderTests
         Assert.False(FilterFiles.ConflictsWith(project with { Runner = nameof(TestRunner.MicrosoftTestingPlatform) }, passthrough));
     }
 
+    [Fact]
+    public void A_filtered_vstest_run_is_told_to_fail_when_the_filter_matches_no_test()
+    {
+        // VSTest exits 0 when a filter matches nothing, so a selection that ran no test at all
+        // would read as a green run.
+        Assert.Equal(
+            ["test", "/repo/App.Tests.csproj", "--filter", "A|B", "--", "RunConfiguration.TreatNoTestsAsError=true"],
+            TestCommandBuilder.Build(Selection(TestRunner.VsTest), DotnetTestMode.VsTest, [], ["--filter", "A|B"], requireTests: true));
+    }
+
+    [Fact]
+    public void Nothing_is_added_when_a_run_may_legitimately_find_no_test_or_the_user_decided()
+    {
+        var vstest = Selection(TestRunner.VsTest);
+
+        // The caller's own choice of that setting stands, whichever way it points.
+        Assert.Equal(
+            ["test", "/repo/App.Tests.csproj", "--filter", "A|B", "--", "RunConfiguration.TreatNoTestsAsError=false"],
+            TestCommandBuilder.Build(vstest, DotnetTestMode.VsTest, ["--", "RunConfiguration.TreatNoTestsAsError=false"], ["--filter", "A|B"], requireTests: true));
+
+        // A folded multi-framework run is not asked for it.
+        Assert.Equal(
+            ["test", "/repo/App.Tests.csproj", "--filter", "A|B"],
+            TestCommandBuilder.Build(vstest, DotnetTestMode.VsTest, [], ["--filter", "A|B"], requireTests: false));
+
+        // A RunSettings file may carry a TestCaseFilter of its own that excludes every selected
+        // test, and a framework the caller chose may not contain them.
+        Assert.DoesNotContain(
+            "RunConfiguration.TreatNoTestsAsError=true",
+            TestCommandBuilder.Build(vstest with { HasRunSettings = true }, DotnetTestMode.VsTest, [], ["--filter", "A|B"], requireTests: true));
+        Assert.DoesNotContain(
+            "RunConfiguration.TreatNoTestsAsError=true",
+            TestCommandBuilder.Build(vstest, DotnetTestMode.VsTest, ["--settings", "mine.runsettings"], ["--filter", "A|B"], requireTests: true));
+        Assert.DoesNotContain(
+            "RunConfiguration.TreatNoTestsAsError=true",
+            TestCommandBuilder.Build(vstest, DotnetTestMode.VsTest, ["-f", "net10.0"], ["--filter", "A|B"], requireTests: true));
+
+        // The Testing Platform already exits non-zero when no test ran.
+        Assert.DoesNotContain(
+            "RunConfiguration.TreatNoTestsAsError=true",
+            TestCommandBuilder.Build(Selection(TestRunner.MicrosoftTestingPlatform), DotnetTestMode.VsTest, [], ["--filter", "A|B"], requireTests: true));
+    }
+
+    [Fact]
+    public void Only_a_project_with_several_selected_instances_is_folded_into_one_invocation()
+    {
+        var net9 = Selection(TestRunner.VsTest) with { TargetFramework = "net9.0" };
+        var net10 = net9 with { TargetFramework = "net10.0" };
+        var other = Selection(TestRunner.VsTest) with { ProjectPath = "/repo/Other.Tests.csproj" };
+
+        // The same set the coalescing itself folds, so a run that is told to expect tests is never
+        // one that spans a framework with none.
+        Assert.Equal(["/repo/App.Tests.csproj"], TestCommandBuilder.FoldedProjects([net9, net10, other]));
+        Assert.Null(Assert.Single(TestCommandBuilder.Coalesce([net9, net10]), p => p.ProjectPath == "/repo/App.Tests.csproj").TargetFramework);
+    }
+
     private static ProjectSelection Selection(TestRunner runner, IReadOnlyList<string>? filter = null) => new()
     {
         Name = "App.Tests",
