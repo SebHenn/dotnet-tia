@@ -177,6 +177,10 @@ public sealed class ServerHost(string repositoryRoot, string solutionPath, strin
                     _requests++;
                     var (response, next) = await AnalyseAsync(resident, request, _snapshot!, cancellationToken).ConfigureAwait(false);
                     _snapshot = next;
+                    // Cleared before the reply, not after it: a client that asks for the status the
+                    // moment its answer arrives must not find the server still busy with that answer.
+                    // The finally clears it too, for the paths that throw before getting here.
+                    Volatile.Write(ref _busy, 0);
                     await Reply(pipe, response, cancellationToken).ConfigureAwait(false);
                 }
                 finally
