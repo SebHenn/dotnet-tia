@@ -112,6 +112,12 @@ is fixed by bumping `VersionPrefix` and tagging again, never by moving a tag.
    choose **Review deployments**, tick `release`, and **Approve and deploy**. Rejecting it ends the
    run with nothing published.
 
+If the publish job stays **queued** and the run page offers no *Review deployments* button (it happened
+to the `deadcode-v0.13.0` run: the deployment record said `waiting`, the job never reached a runner, and
+the cause is unknown), cancel the run and use **Re-run all jobs** on it. That repeats the build for the
+same tag and asks for approval again. Do not push the tag a second time, and check nuget.org first: a
+publish that already went through must not be repeated.
+
 The tag must match `VersionPrefix`. A `v0.2.0` tag shipping a `0.1.0` package is not a mistake anyone
 catches by looking, and it cannot be taken back, so the workflow compares the two and refuses the
 push if they disagree. The tagged commit must also be on `main`: a tag on a side branch fails the
