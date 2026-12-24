@@ -438,6 +438,70 @@ public sealed class ReferenceGraphTests
     }
 
     /// <summary>
+    /// The calls the compiler makes behind an index or range, a pin, a condition and a tuple
+    /// comparison, which no source line names (TR3). Editing the hidden member used to select
+    /// nothing.
+    /// </summary>
+    [Theory]
+    [InlineData("Length", "public int Use(Ring r) => r[^1];")]
+    [InlineData("Slice", "public int[] Use(Ring r) => r[1..3];")]
+    [InlineData("op_False", "public Flag Use(Flag a, Flag b) => a && b;")]
+    // The user type is the right operand only; the left one is converted to it.
+    [InlineData("op_False", "public Flag Use(bool t, Flag b) => t && b;")]
+    [InlineData("op_True", "public int Use(Flag a) { try { return 1; } catch (System.Exception) when (a) { return 2; } }")]
+    // A tuple literal with a null element has no type of its own.
+    [InlineData("op_Equality", "public bool Use(Flag a, Flag b) => (a, null) == (b, null);")]
+    [InlineData("op_Inequality", "public bool Use(Flag a, Flag b) { (Flag, int)? x = (a, 1); (Flag, int)? y = (b, 1); return x != y; }")]
+    [InlineData("Length", "public int Use(Ring r) => r?[^1] ?? 0;")]
+    [InlineData("Length", "public bool Use(Ring r) => r is [.., 0];")]
+    [InlineData("Length", "public Ring Use() => new Ring { [^1] = 1 };")]
+    [InlineData("op_True", "public int Use(Flag a) { if (a) { return 1; } return 0; }")]
+    [InlineData("op_Equality", "public bool Use(Flag a, Flag b) => (a, 1) == (b, 1);")]
+    [InlineData("GetPinnableReference", "public unsafe int Use(Ring r) { fixed (int* p = r) { return *p; } }")]
+    public void A_call_the_compiler_makes_for_an_operator_is_reached(string hidden, string consumer)
+    {
+        var compilation = CompilationHarness.CompileValid($$"""
+            namespace App
+            {
+                public class Ring
+                {
+                    public int Length => 4;
+                    public int this[int i] { get => i; set { } }
+                    public int[] Slice(int start, int length) => new int[length];
+                    public ref readonly int GetPinnableReference() => ref data[0];
+                    private readonly int[] data = new int[4];
+                }
+
+                public class Flag
+                {
+                    public static implicit operator Flag(bool b) => new Flag();
+                    public static bool operator true(Flag f) => true;
+                    public static bool operator false(Flag f) => false;
+                    public static Flag operator &(Flag a, Flag b) => a;
+                    public static Flag operator |(Flag a, Flag b) => a;
+                    public static bool operator ==(Flag a, Flag b) => true;
+                    public static bool operator !=(Flag a, Flag b) => false;
+                    public override bool Equals(object? o) => true;
+                    public override int GetHashCode() => 0;
+                }
+
+                public class Consumer
+                {
+                    {{consumer}}
+                }
+            }
+            """, allowUnsafe: true);
+
+        var graph = CompilationHarness.BuildGraph(compilation);
+
+        var owner = hidden is "Length" or "Slice" or "GetPinnableReference" ? "App.Ring" : "App.Flag";
+        var member = CompilationHarness.KeyOf(compilation, owner, hidden);
+        var use = CompilationHarness.KeyOf(compilation, "App.Consumer", "Use");
+
+        Assert.Contains(use, new ImpactSelector().Traverse(graph, [member]).Impacted);
+    }
+
+    /// <summary>
     /// A user-defined implicit conversion is a call nothing names, in every place a value can
     /// meet the type it converts to (#42). Each of these used to record no edge, so a change to the
     /// operator's body selected nothing.

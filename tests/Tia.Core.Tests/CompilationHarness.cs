@@ -17,7 +17,10 @@ public static class CompilationHarness
     public static CSharpCompilation Compile(string assemblyName, params (string Path, string Source)[] files) =>
         Compile(assemblyName, parseOptions: null, files);
 
-    public static CSharpCompilation Compile(string assemblyName, CSharpParseOptions? parseOptions, params (string Path, string Source)[] files)
+    public static CSharpCompilation Compile(string assemblyName, CSharpParseOptions? parseOptions, params (string Path, string Source)[] files) =>
+        Compile(assemblyName, parseOptions, allowUnsafe: false, files);
+
+    private static CSharpCompilation Compile(string assemblyName, CSharpParseOptions? parseOptions, bool allowUnsafe, (string Path, string Source)[] files)
     {
         var trees = files
             .Select(f => CSharpSyntaxTree.ParseText(f.Source, parseOptions, path: f.Path))
@@ -27,16 +30,16 @@ public static class CompilationHarness
             assemblyName,
             trees,
             References,
-            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable, allowUnsafe: allowUnsafe));
     }
 
-    public static CSharpCompilation Compile(string source, string assemblyName = "TestAsm", string path = "/repo/Test.cs") =>
-        Compile(assemblyName, (path, source));
+    public static CSharpCompilation Compile(string source, string assemblyName = "TestAsm", string path = "/repo/Test.cs", bool allowUnsafe = false) =>
+        Compile(assemblyName, parseOptions: null, allowUnsafe, [(path, source)]);
 
     /// <summary>Compiles and asserts the result has no errors, so a broken fixture fails loudly.</summary>
-    public static CSharpCompilation CompileValid(string source, string assemblyName = "TestAsm", string path = "/repo/Test.cs")
+    public static CSharpCompilation CompileValid(string source, string assemblyName = "TestAsm", string path = "/repo/Test.cs", bool allowUnsafe = false)
     {
-        var compilation = Compile(source, assemblyName, path);
+        var compilation = Compile(source, assemblyName, path, allowUnsafe);
         var errors = compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).ToList();
         Assert.Empty(errors);
         return compilation;
