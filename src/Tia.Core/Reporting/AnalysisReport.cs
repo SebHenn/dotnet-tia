@@ -287,6 +287,12 @@ public sealed record InventoryTest
     public required string MethodName { get; init; }
 
     public bool Parameterized { get; init; }
+
+    /// <summary>
+    /// The runner reports the class under a name with its fixture or type arguments in it, so a
+    /// reader matching results to this test has to ignore them. NUnit only.
+    /// </summary>
+    public bool ParameterizedFixture { get; init; }
 }
 
 /// <summary>

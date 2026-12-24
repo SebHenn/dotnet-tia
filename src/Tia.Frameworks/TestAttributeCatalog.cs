@@ -85,6 +85,68 @@ public static class TestAttributeCatalog
         return null;
     }
 
+    /// <summary>
+    /// Whether NUnit reports this class's tests under a name that carries fixture arguments or type
+    /// arguments: <c>[TestFixture(1)]</c>, <c>[TestFixtureSource]</c>, or a generic class. The
+    /// attribute is inherited, so a base class's counts, and a class nested in a generic one is
+    /// reported under the outer's type arguments.
+    /// </summary>
+    /// <remarks>
+    /// An over-reading is harmless here and an under-reading is not: a class wrongly flagged gets
+    /// one more term in its filter, and a class wrongly left out is the filter that matches nothing.
+    /// </remarks>
+    public static bool IsParameterizedFixture(INamedTypeSymbol type)
+    {
+        return IsParameterizedFixtureCore(type);
+    }
+
+    /// <summary>
+    /// The fixture attributes declared on <paramref name="type"/> itself, spelled with their
+    /// arguments. <see cref="IsParameterizedFixture"/> reads them from base classes too, which can
+    /// live in another project, so a dependency's surface has to carry them or an edit to one would
+    /// leave a dependent's cached flag stale.
+    /// </summary>
+    public static IEnumerable<string> FixtureAttributeSpellings(INamedTypeSymbol type) =>
+        type.GetAttributes()
+            .Where(attribute => BaseChain(attribute.AttributeClass).Any(name =>
+                name is "NUnit.Framework.TestFixtureAttribute" or "NUnit.Framework.TestFixtureSourceAttribute"))
+            .Select(attribute => attribute.ToString() ?? string.Empty);
+
+    private static bool IsParameterizedFixtureCore(INamedTypeSymbol type)
+    {
+        for (var outer = type; outer is not null; outer = outer.ContainingType)
+        {
+            if (outer.IsGenericType)
+            {
+                return true;
+            }
+        }
+
+        for (var current = type; current is not null && current.SpecialType != SpecialType.System_Object; current = current.BaseType)
+        {
+            foreach (var attribute in current.GetAttributes())
+            {
+                foreach (var name in BaseChain(attribute.AttributeClass))
+                {
+                    if (name == "NUnit.Framework.TestFixtureSourceAttribute")
+                    {
+                        return true;
+                    }
+
+                    if (name == "NUnit.Framework.TestFixtureAttribute" &&
+                        (attribute.AttributeClass?.ToDisplayString() != name ||
+                         attribute.NamedArguments.Any(named => named.Key == "TypeArgs") ||
+                         attribute.ConstructorArguments.Any(argument => argument.Kind != TypedConstantKind.Array || argument.Values.Length > 0)))
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        return false;
+    }
+
     public static bool IsParameterized(IMethodSymbol method) =>
         // A test method that takes arguments is data-driven regardless of which attribute
         // supplies them.

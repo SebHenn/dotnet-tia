@@ -352,6 +352,50 @@ public sealed class SelectionTests(XunitFixtureRepository repository) : IDisposa
     }
 
     [Fact]
+    public async Task A_parameterised_or_generic_NUnit_fixture_is_run_by_the_filter_tia_emits()
+    {
+        // NUnit reports Cls(1).Method and Gen<Int32>.Method for these. The filter used to name
+        // them by their declared name, matched nothing, and the run came back green.
+        repository.Write("Fixtures.NUnitTests/FixtureShapes.cs", """
+            using Fixtures.Core;
+            using NUnit.Framework;
+
+            namespace Fixtures.NUnitTests;
+
+            [TestFixture(1)]
+            [TestFixture(2)]
+            public class ArgumentFixtureTests(int start)
+            {
+                [Test]
+                public void Decrements() => Assert.That(new Counter().Decrement(), Is.EqualTo(-1));
+            }
+
+            [TestFixture(typeof(int))]
+            [TestFixture(typeof(string))]
+            public class GenericFixtureTests<T>
+            {
+                [Test]
+                public void Decrements() => Assert.That(new Counter().Decrement(), Is.EqualTo(-1));
+            }
+            """);
+        repository.Edit("Fixtures.Core/Counter.cs", "public int Decrement() => --_value;", "public int Decrement() => _value -= 1;");
+
+        // Three of the five tests are selected, which is exactly the share above which a project
+        // runs whole; the filter is what is being tested, so it is asked to filter regardless.
+        var report = await repository.AnalyzeAsync(coverageThreshold: 0.95);
+        var project = report.Projects.Single(p => p.Name == "Fixtures.NUnitTests");
+        Assert.True(project.Filtered, $"the selection has to be filtered for the filter to be what is tested: {project.UnfilteredReason} ({project.SelectedTests} of {project.TotalTests})");
+
+        var executed = repository.RunAndCollectExecuted(report, project.Name);
+
+        Assert.Equal(
+            [.. project.Tests.Select(Tia.Core.Validation.TrxParser.NormalizeTestName).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)],
+            executed);
+        Assert.Contains("Fixtures.NUnitTests.ArgumentFixtureTests.Decrements", executed);
+        Assert.Contains("Fixtures.NUnitTests.GenericFixtureTests`1.Decrements", executed);
+    }
+
+    [Fact]
     public async Task An_NUnit_SetUp_method_reaches_every_test_in_its_class()
     {
         // Nothing calls CreateCounter; only the fixture edge connects it to the tests it serves.

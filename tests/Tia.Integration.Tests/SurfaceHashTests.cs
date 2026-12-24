@@ -149,6 +149,20 @@ public sealed class SurfaceHashTests
             Surface(declarations + "[System.Runtime.CompilerServices.Union] public class Result { public Result(Ok o) { } public object? Value => null; }"));
     }
 
+    [Fact]
+    public void Giving_a_fixture_class_arguments_moves_the_surface()
+    {
+        // A derived test class inherits its base's [TestFixture(...)], so the runner names it with
+        // arguments. The base can sit in another project, and the edit changes no signature.
+        const string declarations = """
+            namespace NUnit.Framework { public class TestFixtureAttribute : System.Attribute { public TestFixtureAttribute(params object[] a) { } } }
+            """;
+
+        Assert.NotEqual(
+            Surface(declarations + "[NUnit.Framework.TestFixture] public class Base { }"),
+            Surface(declarations + "[NUnit.Framework.TestFixture(1)] public class Base { }"));
+    }
+
     private static string Surface(string source) =>
         ProjectFingerprint.ComputeSurface(CSharpCompilation.Create(
             "SurfaceAsm",

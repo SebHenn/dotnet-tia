@@ -1,5 +1,6 @@
 using Tia.Core.Model;
 using Tia.Core.Reporting;
+using Tia.Core.Validation;
 using Tia.Frameworks;
 
 namespace Tia.Workspace.Harness;
@@ -150,7 +151,7 @@ public sealed class ShadowRunner(AnalysisOptions options, Action<string>? log = 
         IReadOnlyList<(string Project, string Test)> failures,
         IReadOnlyList<ProjectSelection> projects)
     {
-        var selected = new HashSet<string>(projects.SelectMany(p => p.Tests), StringComparer.Ordinal);
+        var selected = new HashSet<string>(projects.SelectMany(p => p.Tests).Select(TrxParser.NormalizeTestName), StringComparer.Ordinal);
         var unfiltered = new HashSet<string>(
             projects.Where(p => !p.Filtered).Select(p => p.Name), StringComparer.Ordinal);
 

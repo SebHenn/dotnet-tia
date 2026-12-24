@@ -434,6 +434,14 @@ public sealed class CacheAndValidationTests
     [InlineData("App.Tests.WidgetTests.Cases(value: 3)", "App.Tests.WidgetTests.Cases")]
     [InlineData("App.Tests.WidgetTests.Works", "App.Tests.WidgetTests.Works")]
     [InlineData("Serialises(\"a,b\", 1)", "Serialises")]
+    // A generic fixture is reported with its type arguments and declared with an arity.
+    [InlineData("App.Tests.GenericTests`1.Works", "App.Tests.GenericTests`1.Works")]
+    [InlineData("App.Tests.GenericTests<Int32>.Works", "App.Tests.GenericTests`1.Works")]
+    [InlineData("App.Tests.Pair<Int32, List<String>>.Works", "App.Tests.Pair`2.Works")]
+    [InlineData("App.Tests.GenericTests<List<String>>(3).Works(x: 1)", "App.Tests.GenericTests`1.Works")]
+    // Angle brackets inside a data-case argument are text.
+    [InlineData("App.Tests.Cases.Works(\"a -> b\")", "App.Tests.Cases.Works")]
+    [InlineData("App.Tests.Cases(\"<\").Works", "App.Tests.Cases.Works")]
     public void A_data_case_normalises_to_its_method(string reported, string expected)
     {
         Assert.Equal(expected, TrxParser.NormalizeTestName(reported));

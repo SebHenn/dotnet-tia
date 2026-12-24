@@ -123,7 +123,7 @@ public abstract class FixtureRepository : IDisposable
         _created.Clear();
     }
 
-    public async Task<AnalysisReport> AnalyzeAsync(bool useCache = false, bool reportSkipped = false, int? maxFilterLength = null)
+    public async Task<AnalysisReport> AnalyzeAsync(bool useCache = false, bool reportSkipped = false, int? maxFilterLength = null, double? coverageThreshold = null)
     {
         var outcome = await new SolutionAnalyzer(new AnalysisOptions
         {
@@ -134,6 +134,7 @@ public abstract class FixtureRepository : IDisposable
             FallbackFullOnError = false,
             ReportSkipped = reportSkipped,
             MaxFilterLength = maxFilterLength,
+            CoverageThreshold = coverageThreshold ?? FilterPlanner.DefaultCoverageThreshold,
         }).AnalyzeAsync();
 
         return outcome.Report;

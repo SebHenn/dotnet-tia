@@ -104,6 +104,40 @@ public sealed class TestDiscoveryTests
     }
 
     [Fact]
+    public void An_NUnit_fixture_the_runner_names_with_arguments_is_flagged()
+    {
+        // The runner reports Ns.Cls(1).Method and Ns.Gen<Int32>.Method for these, so a filter has
+        // to name them differently from a plain class - and the attribute is inherited.
+        var compilation = CompilationHarness.CompileValid(CompilationHarness.NUnitShim + """
+            namespace NUnit.Framework
+            {
+                [System.AttributeUsage(System.AttributeTargets.Class, AllowMultiple = true, Inherited = true)]
+                public class TestFixtureAttribute : System.Attribute { public TestFixtureAttribute(params object[] arguments) { } public System.Type[] TypeArgs { get; set; } }
+                [System.AttributeUsage(System.AttributeTargets.Class)]
+                public class TestFixtureSourceAttribute : System.Attribute { public TestFixtureSourceAttribute(string name) { } }
+            }
+            namespace App.Tests
+            {
+                public class Plain { [NUnit.Framework.Test] public void M() { } }
+                [NUnit.Framework.TestFixture] public class Marked { [NUnit.Framework.Test] public void M() { } }
+                [NUnit.Framework.TestFixture(1)] public class WithArguments { public WithArguments(int x) { } [NUnit.Framework.Test] public void M() { } }
+                [NUnit.Framework.TestFixtureSource("Cases")] public class FromSource { public static object[] Cases = { }; [NUnit.Framework.Test] public void M() { } }
+                [NUnit.Framework.TestFixture(typeof(int))] public class Generic<T> { [NUnit.Framework.Test] public void M() { } }
+                public class Derived : WithArguments { public Derived() : base(2) { } }
+                // Its own arguments are passed to base(...), which the usage site does not show.
+                public class OneAttribute : NUnit.Framework.TestFixtureAttribute { public OneAttribute() : base(1) { } }
+                [One] public class CustomAttribute { public CustomAttribute(int x) { } [NUnit.Framework.Test] public void M() { } }
+            }
+            """);
+
+        var tests = new TestDiscoverer().Discover(compilation, "App.Tests", TestFramework.NUnit);
+
+        Assert.Equal(
+            ["App.Tests.CustomAttribute", "App.Tests.Derived", "App.Tests.FromSource", "App.Tests.Generic`1", "App.Tests.WithArguments"],
+            [.. tests.Where(t => t.IsParameterizedFixture).Select(t => t.Namespace + "." + t.ClassName).Order(StringComparer.Ordinal)]);
+    }
+
+    [Fact]
     public void An_NUnit_SetUp_method_reaches_every_test_in_the_class()
     {
         var compilation = CompilationHarness.CompileValid(CompilationHarness.NUnitShim + """

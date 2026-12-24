@@ -173,7 +173,9 @@ public sealed class GraphCache
     //     the page (#169).
     // 22: C# 15 union conversions and matches lead to the union's constructors and Value, and the
     //     graph is built by Roslyn 5.12 on net10.0 (#216).
-    private const int FormatVersion = 22;
+    // 23: whether a test's class is a parameterised or generic NUnit fixture, which decides how a
+    //     filter has to name it.
+    private const int FormatVersion = 23;
 
     public required string SdkVersion { get; init; }
 
@@ -271,6 +273,7 @@ public sealed class GraphCache
                         ProjectName = strings[reader.ReadInt32()],
                         Framework = (TestFramework)reader.ReadByte(),
                         IsParameterized = reader.ReadBoolean(),
+                        IsParameterizedFixture = reader.ReadBoolean(),
                     });
                 }
 
@@ -428,6 +431,7 @@ public sealed class GraphCache
                     writer.Write(table[test.ProjectName]);
                     writer.Write((byte)test.Framework);
                     writer.Write(test.IsParameterized);
+                    writer.Write(test.IsParameterizedFixture);
                 }
 
                 writer.Write(fragment.Reflections.Count);
