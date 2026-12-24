@@ -84,6 +84,7 @@ public sealed class TestDiscoverer
                     ProjectName = projectName,
                     Framework = framework.Value,
                     IsParameterized = TestAttributeCatalog.IsParameterized(method),
+                    IsParameterizedFixture = framework.Value == TestFramework.NUnit && TestAttributeCatalog.IsParameterizedFixture(type),
                 });
             }
 

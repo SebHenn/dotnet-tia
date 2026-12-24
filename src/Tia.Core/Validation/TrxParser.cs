@@ -127,35 +127,70 @@ public static class TrxParser
             : className + "." + name;
 
     /// <summary>
-    /// Strips the data-case arguments a parameterised test reports, so
-    /// <c>Ns.Cls.Method(value: 3)</c> compares equal to the method the selection names.
+    /// Strips what a runner adds to a test's name and the selection does not carry, so
+    /// <c>Ns.Cls.Method(value: 3)</c> compares equal to the method the selection names, and so does
+    /// <c>Ns.Gen&lt;Int32&gt;.Method</c> to <c>Ns.Gen`1.Method</c>.
     /// </summary>
     /// <remarks>
     /// Every parenthesised group, not just a trailing one: NUnit puts the arguments of a
     /// parameterised *fixture* in the class name, so the qualified name can read
     /// <c>Ns.Cls(3).Method(4)</c> and cutting at the first bracket would throw the method away.
+    /// A generic fixture is reported with its type arguments in angle brackets and declared with an
+    /// arity (<c>Ns.Gen&lt;Int32&gt;</c> against <c>Ns.Gen`1</c>), so the type arguments are folded
+    /// to the arity they imply and both spell <c>Ns.Gen`1</c>. The arity stays: <c>Ns.Gen</c> and
+    /// <c>Ns.Gen&lt;Int32&gt;</c> are different classes, and a test of one must not read as a test of
+    /// the other. Applied to the selection's own names as well, so the two sides still agree.
     /// </remarks>
     public static string NormalizeTestName(string reportedName)
     {
-        if (!reportedName.Contains('(', StringComparison.Ordinal))
+        if (reportedName.AsSpan().IndexOfAny('(', '<') < 0)
         {
             return reportedName.Trim();
         }
 
         var builder = new StringBuilder(reportedName.Length);
-        var depth = 0;
+        var parentheses = 0;
+        var angles = 0;
+        var arguments = 1;
 
         foreach (var character in reportedName)
         {
+            // Angle brackets only count outside parentheses: a data-case argument such as "a -> b"
+            // is text, not a type argument list.
             if (character == '(')
             {
-                depth++;
+                parentheses++;
             }
             else if (character == ')')
             {
-                depth = Math.Max(0, depth - 1);
+                parentheses = Math.Max(0, parentheses - 1);
             }
-            else if (depth == 0)
+            else if (parentheses > 0)
+            {
+                continue;
+            }
+            else if (character == '<')
+            {
+                angles++;
+                arguments = angles == 1 ? 1 : arguments;
+            }
+            else if (character == '>' && angles > 0)
+            {
+                angles--;
+                if (angles == 0)
+                {
+                    builder.Append('`').Append(arguments);
+                }
+            }
+            else if (angles > 0)
+            {
+                // Top-level commas only: Dict<String, List<A, B>> has two arguments, not three.
+                if (character == ',' && angles == 1)
+                {
+                    arguments++;
+                }
+            }
+            else
             {
                 builder.Append(character);
             }

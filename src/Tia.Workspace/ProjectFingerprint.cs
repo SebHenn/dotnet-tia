@@ -8,6 +8,7 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Tia.Core.Analysis;
 using Tia.Core.Infrastructure;
+using Tia.Frameworks;
 
 namespace Tia.Workspace;
 
@@ -258,6 +259,13 @@ public static class ProjectFingerprint
             foreach (var iface in type.AllInterfaces.Select(i => i.ToDisplayString(SurfaceFormat)).Order(StringComparer.Ordinal))
             {
                 builder.Append(", ").Append(iface);
+            }
+
+            // The flag that decides how a derived test class is named in a filter is read from the
+            // fixture attributes of its base classes, wherever those live, so they are surface.
+            foreach (var attribute in TestAttributeCatalog.FixtureAttributeSpellings(type).Order(StringComparer.Ordinal))
+            {
+                builder.Append(" @").Append(attribute);
             }
 
             foreach (var member in type.GetMembers()

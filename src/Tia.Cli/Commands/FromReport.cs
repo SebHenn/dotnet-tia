@@ -143,6 +143,7 @@ public static class FromReport
                 ProjectName = project.Project,
                 Framework = Enum.TryParse<TestFramework>(project.Framework, out var framework) ? framework : TestFramework.Unknown,
                 IsParameterized = test.Parameterized,
+                IsParameterizedFixture = test.ParameterizedFixture,
             };
         })),
     ];
@@ -170,6 +171,7 @@ public static class FromReport
                                 ClassName = t.ClassName,
                                 MethodName = t.MethodName,
                                 Parameterized = t.IsParameterized,
+                                ParameterizedFixture = t.IsParameterizedFixture,
                             }),
                     ],
                 }),

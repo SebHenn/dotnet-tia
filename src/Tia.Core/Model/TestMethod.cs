@@ -44,6 +44,14 @@ public sealed record TestMethod
 
     public bool IsParameterized { get; init; }
 
+    /// <summary>
+    /// True when the runner reports this test's class under a name that is not the declared one:
+    /// NUnit puts a fixture's arguments or its type arguments into the class name
+    /// (<c>Ns.Cls(1).Method</c>, <c>Ns.Gen&lt;Int32&gt;.Method</c>), so a filter built from
+    /// <see cref="FullyQualifiedName"/> alone matches nothing.
+    /// </summary>
+    public bool IsParameterizedFixture { get; init; }
+
     public string FullyQualifiedName =>
         Namespace.Length == 0 ? $"{ClassName}.{MethodName}" : $"{Namespace}.{ClassName}.{MethodName}";
 

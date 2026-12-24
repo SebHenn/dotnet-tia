@@ -464,6 +464,9 @@
                 },
                 "parameterized": {
                   "type": "boolean"
+                },
+                "parameterizedFixture": {
+                  "type": "boolean"
                 }
               },
               "required": [

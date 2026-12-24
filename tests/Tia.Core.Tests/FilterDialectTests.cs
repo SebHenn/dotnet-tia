@@ -18,6 +18,31 @@ public sealed class FilterDialectTests
     }
 
     [Fact]
+    public void VsTest_names_a_parameterised_fixture_by_what_survives_its_arguments()
+    {
+        // NUnit reports Ns.Cls(1).Method and Ns.Gen<Int32>.Method, so the declared name matches
+        // nothing and the run is green without running them. The class prefix with the method
+        // is what the runner does match; the plain name stays for a class reported undecorated.
+        var fixture = Test("App", "ArgumentTests", "Works") with { IsParameterizedFixture = true };
+        var generic = Test("App", "GenericTests`1", "Works") with { IsParameterizedFixture = true };
+        var neighbour = Test("App", "ArgumentTestsExtra", "Works");
+        var all = new[] { fixture, generic, neighbour };
+
+        var dialect = new VsTestFilterDialect();
+
+        Assert.Equal(
+            ["--filter",
+             "FullyQualifiedName~App.ArgumentTests.Works|(FullyQualifiedName~App.ArgumentTests&FullyQualifiedName~.Works)" +
+             "|FullyQualifiedName~App.GenericTests`1.Works|(FullyQualifiedName~App.GenericTests&FullyQualifiedName~.Works)"],
+            dialect.BuildArguments([fixture, generic], all));
+
+        // The class prefix also reaches a class that merely starts the same way, and says so.
+        Assert.Equal(
+            "App.ArgumentTestsExtra.Works",
+            Assert.Single(dialect.ExtraMatches([fixture, generic], all)).FullyQualifiedName);
+    }
+
+    [Fact]
     public void VsTest_escapes_the_operator_characters()
     {
         Assert.Equal(@"App.Widget\(x\).A", VsTestFilterDialect.Escape("App.Widget(x).A"));

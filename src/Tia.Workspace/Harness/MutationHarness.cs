@@ -565,7 +565,7 @@ public sealed class MutationHarness(AnalysisOptions options, Action<string>? log
             // Projects in report order, tests in rank order within each: exactly the order `run`
             // executes in, so a position in this list is a position in the run.
             var ordered = report.Projects.SelectMany(p => p.Tests).ToList();
-            var selected = new HashSet<string>(ordered, StringComparer.Ordinal);
+            var selected = new HashSet<string>(ordered.Select(TrxParser.NormalizeTestName), StringComparer.Ordinal);
             var unfiltered = new HashSet<string>(
                 report.Projects.Where(p => !p.Filtered).Select(p => p.Name), StringComparer.Ordinal);
 
