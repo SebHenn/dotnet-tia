@@ -161,69 +161,93 @@ public static class ReflectionScanner
 
             string? description = node switch
             {
-                MemberAccessExpressionSyntax access when IsReflectionAccess(access, model, cancellationToken) => Describe(access),
                 IdentifierNameSyntax { Identifier.ValueText: "dynamic" } identifier when IsDynamicKeyword(identifier) => "dynamic",
+                _ when CallTarget(node) is { } target && IsReflectionAccess(node, target, model, cancellationToken) => Describe(node),
                 _ => null,
             };
 
-            if (description is null || !seen.Add(description))
+            if (description is null)
             {
                 continue;
             }
 
-            findings.Add(new ReflectionFinding(description, OwningMemberKey(node, model, cancellationToken)));
-        }
-
-        return findings;
-    }
-
-    /// <summary>Syntax-only overload, for callers that have no compilation - notably the tests
-    /// that pin the vocabulary itself.</summary>
-    public static IReadOnlyList<string> Scan(SyntaxTree tree, CancellationToken cancellationToken = default)
-    {
-        var findings = new List<string>();
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-
-        foreach (var node in tree.GetRoot(cancellationToken).DescendantNodes())
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-
-            string? description = node switch
+            // Per owning member as well as per text: a binding's text drops its receiver, so two
+            // members that each reflect the same way on one line read as one finding and only the
+            // first would be seeded.
+            var owner = OwningMemberKey(node, model, cancellationToken);
+            if (!seen.Add(description + "\0" + owner))
             {
-                MemberAccessExpressionSyntax access when IsReflectionAccessSyntactically(access) => Describe(access),
-                IdentifierNameSyntax { Identifier.ValueText: "dynamic" } identifier when IsDynamicKeyword(identifier) => "dynamic",
-                _ => null,
-            };
-
-            if (description is not null && seen.Add(description))
-            {
-                findings.Add(description);
+                continue;
             }
+
+            findings.Add(new ReflectionFinding(description, owner));
         }
 
         return findings;
     }
 
-    private static bool IsReflectionAccess(MemberAccessExpressionSyntax access, SemanticModel model, CancellationToken cancellationToken)
+    /// <summary>
+    /// The name a call goes through and the name of what it is called on, for the three shapes a
+    /// reflective call takes: <c>t.GetMethod(..)</c>, <c>t?.GetMethod(..)</c> and a bare
+    /// <c>GetMethod(..)</c> brought in by <c>using static</c>. Null for anything that is not one.
+    /// </summary>
+    /// <remarks>
+    /// The null-conditional form is its own syntax node (<c>MemberBindingExpressionSyntax</c>), not
+    /// a member access, so a scan that only looks at member accesses reads <c>t?.GetMethod("Neg")</c>
+    /// as ordinary code and a test that fails when <c>Neg</c> changes is left out. A bare name - called,
+    /// or passed on as a method group - has no receiver to read, so only the reflection
+    /// vocabulary's names are candidates and binding then decides: a name that resolves to the
+    /// reflection types counts, one that resolves to the program's own method does not.
+    /// </remarks>
+    private static (string Member, string? Receiver)? CallTarget(SyntaxNode node) => node switch
     {
+        MemberAccessExpressionSyntax access => (access.Name.Identifier.ValueText, ReceiverName(access.Expression)),
+        MemberBindingExpressionSyntax binding => (binding.Name.Identifier.ValueText, ReceiverName(ConditionalReceiver(binding))),
+        SimpleNameSyntax name when IsBareReference(name) => (name.Identifier.ValueText, null),
+        _ => null,
+    };
+
+    /// <summary>
+    /// A simple name that stands alone as an expression - called, passed on as a method group,
+    /// assigned or returned - rather than being the name part of <c>x.Name</c>, <c>x?.Name</c> or a
+    /// qualified name, or the argument of <c>nameof</c>. Whether it is reflection is for binding to
+    /// say, and only the reflection vocabulary's names get that far.
+    /// </summary>
+    private static bool IsBareReference(SimpleNameSyntax name) => name.Parent switch
+    {
+        MemberAccessExpressionSyntax => false,
+        MemberBindingExpressionSyntax or QualifiedNameSyntax or AliasQualifiedNameSyntax or NameColonSyntax or NameEqualsSyntax or UsingDirectiveSyntax => false,
+        _ => !IsNameofArgument(name),
+    };
+
+    private static bool IsNameofArgument(SyntaxNode node) =>
+        node.Ancestors().OfType<InvocationExpressionSyntax>().FirstOrDefault() is { Expression: IdentifierNameSyntax { Identifier.ValueText: "nameof" } };
+
+    private static ExpressionSyntax? ConditionalReceiver(MemberBindingExpressionSyntax binding) =>
+        binding.Ancestors().OfType<ConditionalAccessExpressionSyntax>().FirstOrDefault(c => c.WhenNotNull.Span.Contains(binding.Span))?.Expression;
+
+    private static bool IsReflectionAccess(SyntaxNode node, (string Member, string? Receiver) target, SemanticModel model, CancellationToken cancellationToken)
+    {
+        var isBareName = node is SimpleNameSyntax;
+
         // A serializer is almost always held in a local - `serializer.Serialize(stream, value)` -
         // so the receiver name says nothing and the syntactic gate would reject it before the
         // semantic check ever ran. Binding decides these, and only these: every other rule keeps
         // the cheap gate first.
-        if (SerializerMembers.Contains(access.Name.Identifier.ValueText))
+        if (SerializerMembers.Contains(target.Member))
         {
-            var serializerSymbol = model.GetSymbolInfo(access, cancellationToken).Symbol;
+            var serializerSymbol = model.GetSymbolInfo(node, cancellationToken).Symbol;
             return serializerSymbol?.ContainingType is { } serializerType
                 ? SerializerDeclaringTypes.Contains(TypeName(serializerType))
-                : IsReflectionAccessSyntactically(access);
+                : !isBareName && IsReflectionAccessSyntactically(target);
         }
 
-        if (!IsReflectionAccessSyntactically(access))
+        if (!IsReflectionAccessSyntactically(target, isBareName))
         {
             return false;
         }
 
-        var symbol = model.GetSymbolInfo(access, cancellationToken).Symbol;
+        var symbol = model.GetSymbolInfo(node, cancellationToken).Symbol;
         if (symbol?.ContainingType is not { } declaringType)
         {
             // Unresolved: keep the syntactic verdict rather than assume the call is harmless.
@@ -237,13 +261,20 @@ public static class ReflectionScanner
                || name.StartsWith("System.Linq.Expressions.", StringComparison.Ordinal);
     }
 
-    private static bool IsReflectionAccessSyntactically(MemberAccessExpressionSyntax access)
+    private static bool IsReflectionAccessSyntactically((string Member, string? Receiver) target, bool isBareName = false)
     {
-        var member = access.Name.Identifier.ValueText;
+        var member = target.Member;
 
         if (StrongMembers.Contains(member))
         {
             return true;
+        }
+
+        // A bare name carries no receiver to read, so the receiver rules cannot apply; binding
+        // then checks where it resolves to, and an own method of the same name is not flagged.
+        if (isBareName)
+        {
+            return WeakMembers.Contains(member);
         }
 
         if (SerializerMembers.Contains(member))
@@ -251,7 +282,7 @@ public static class ReflectionScanner
             // Named after their receiver rather than flagged outright: `Serialize` is a common
             // enough method name on a codebase's own types that flagging it everywhere would
             // widen projects for nothing. The semantic pass then confirms the declaring type.
-            return ReceiverName(access) is { } serializerReceiver && SerializerReceivers.Contains(serializerReceiver);
+            return target.Receiver is { } serializerReceiver && SerializerReceivers.Contains(serializerReceiver);
         }
 
         if (!WeakMembers.Contains(member))
@@ -259,16 +290,25 @@ public static class ReflectionScanner
             return false;
         }
 
-        var receiver = ReceiverName(access);
+        var receiver = target.Receiver;
         return receiver is not null && (ReflectionReceivers.Contains(receiver) || StrongMembers.Contains(receiver));
     }
 
-    private static string? ReceiverName(MemberAccessExpressionSyntax access) => access.Expression switch
+    private static string? ReceiverName(ExpressionSyntax? expression) => expression switch
     {
         IdentifierNameSyntax identifier => identifier.Identifier.ValueText,
         GenericNameSyntax generic => generic.Identifier.ValueText,
         MemberAccessExpressionSyntax nested => nested.Name.Identifier.ValueText,
         InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax inner } => inner.Name.Identifier.ValueText,
+        // The null-conditional chain nests to the right, so what a `.c` or `?.c` follows is a
+        // binding or the call of one: `typeof(T)?.Assembly?.GetType(..)`, `t?.Assembly.GetType(..)`.
+        MemberBindingExpressionSyntax binding => binding.Name.Identifier.ValueText,
+        InvocationExpressionSyntax { Expression: MemberBindingExpressionSyntax binding } => binding.Name.Identifier.ValueText,
+        InvocationExpressionSyntax { Expression: SimpleNameSyntax bare } => bare.Identifier.ValueText,
+        ParenthesizedExpressionSyntax parenthesized => ReceiverName(parenthesized.Expression),
+        // A whole `t?.Assembly` used as a receiver, as in `(t?.Assembly)!.GetType(..)`: named by what it ends in.
+        ConditionalAccessExpressionSyntax conditional => ReceiverName(conditional.WhenNotNull),
+        PostfixUnaryExpressionSyntax { RawKind: (int)SyntaxKind.SuppressNullableWarningExpression } forgiven => ReceiverName(forgiven.Operand),
         ObjectCreationExpressionSyntax { Type: IdentifierNameSyntax created } => created.Identifier.ValueText,
         ObjectCreationExpressionSyntax { Type: GenericNameSyntax created } => created.Identifier.ValueText,
         _ => null,
@@ -303,9 +343,9 @@ public static class ReflectionScanner
         return ns is { IsGlobalNamespace: false } ? ns.ToDisplayString() + "." + type.Name : type.Name;
     }
 
-    private static string Describe(MemberAccessExpressionSyntax access)
+    private static string Describe(SyntaxNode node)
     {
-        var line = access.SyntaxTree.GetLineSpan(access.Span).StartLinePosition.Line + 1;
-        return $"{access.ToString().Trim()} (line {line})";
+        var line = node.SyntaxTree.GetLineSpan(node.Span).StartLinePosition.Line + 1;
+        return $"{node.ToString().Trim()} (line {line})";
     }
 }

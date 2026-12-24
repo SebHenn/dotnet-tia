@@ -70,35 +70,83 @@ public sealed class SafetyModelTests
     }
 
     [Theory]
-    [InlineData("var t = System.Type.GetType(name);")]
+    [InlineData("var found = System.Type.GetType(name);")]
     [InlineData("var o = System.Activator.CreateInstance(t);")]
     [InlineData("var m = t.GetMethod(\"Run\"); m.Invoke(null, null);")]
     [InlineData("dynamic d = value;")]
+    // The null-conditional forms are a different syntax node from a member access.
+    [InlineData("var m = t?.GetMethod(\"Run\"); m?.Invoke(null, null);")]
+    [InlineData("t?.GetMethod(\"Run\")?.Invoke(null, null);")]
+    // A call brought in by `using static` has no receiver to read at all.
+    [InlineData("var o = CreateInstance(t);")]
+    [InlineData("var o = CreateInstance<Probe>();")]
+    [InlineData("var found = Load(\"A\");")]
+    [InlineData("var found = Load(\"A\").GetType(\"Foo\");")]
+    [InlineData("var found = (t?.Assembly)!.GetType(\"Foo\");")]
+    [InlineData("var found = t?.Assembly!.GetType(\"Foo\");")]
+    [InlineData("Func<Type, object?> make = CreateInstance; make(t);")]
+    [InlineData("var found = t?.Assembly?.GetType(\"Foo\");")]
+    [InlineData("var made = new[] { t }.Select(CreateInstance).ToList();")]
     public void Reflection_is_detected(string statement)
     {
-        var tree = CSharpSyntaxTree.ParseText($$"""
+        var compilation = CompilationHarness.CompileValid($$"""
             using System;
             using System.Reflection;
+            using System.Linq;
+            using static System.Activator;
+            using static System.Reflection.Assembly;
             public class Probe
             {
-                public void Run(string name, Type t, object value) { {{statement}} }
+                public void Run(string name, Type? t, object value) { {{statement}} }
             }
             """);
 
-        Assert.NotEmpty(ReflectionScanner.Scan(tree));
+        Assert.NotEmpty(ReflectionScanner.Scan(compilation.GetSemanticModel(compilation.SyntaxTrees[0])));
+    }
+
+    [Fact]
+    public void Naming_a_reflection_member_in_nameof_is_not_reflection()
+    {
+        var compilation = CompilationHarness.CompileValid("""
+            using static System.Activator;
+            public class Probe
+            {
+                public string Name() => nameof(CreateInstance);
+            }
+            """);
+
+        Assert.Empty(ReflectionScanner.Scan(compilation.GetSemanticModel(compilation.SyntaxTrees[0])));
+    }
+
+    [Fact]
+    public void Two_members_that_reflect_alike_on_one_line_are_both_found()
+    {
+        var compilation = CompilationHarness.CompileValid("""
+            using System;
+            public class Probe
+            {
+                void One(Type a) { a?.GetMethod("Pos"); } void Two(Type b) { b?.GetMethod("Neg"); }
+            }
+            """);
+
+        var owners = ReflectionScanner.Scan(compilation.GetSemanticModel(compilation.SyntaxTrees[0])).Select(f => f.OwningMemberKey).ToList();
+
+        Assert.Equal(2, owners.Distinct(StringComparer.Ordinal).Count());
     }
 
     [Fact]
     public void Ordinary_code_is_not_flagged_as_reflection()
     {
-        var tree = CSharpSyntaxTree.ParseText("""
+        var compilation = CompilationHarness.CompileValid("""
             public class Probe
             {
-                public int Run(int a, int b) => a + b;
+                public int GetMethod(int a) => a;
+                public int Run(int a, int b) => GetMethod(a) + b;
+                public int Maybe(Probe? other) => other?.GetMethod(1) ?? 0;
             }
             """);
 
-        Assert.Empty(ReflectionScanner.Scan(tree));
+        Assert.Empty(ReflectionScanner.Scan(compilation.GetSemanticModel(compilation.SyntaxTrees[0])));
     }
 
     [Fact]
@@ -399,7 +447,6 @@ public sealed class SafetyModelTests
 
         var model = compilation.GetSemanticModel(compilation.SyntaxTrees[0]);
 
-        Assert.NotEmpty(ReflectionScanner.Scan(compilation.SyntaxTrees[0]));
         Assert.Empty(ReflectionScanner.Scan(model));
     }
 
