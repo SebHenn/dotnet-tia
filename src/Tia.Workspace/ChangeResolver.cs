@@ -255,7 +255,44 @@ internal sealed partial class ChangeResolver(PhaseClock? clock = null)
                                ? workspace.Projects.FirstOrDefault(p => p.Project.Id == newSideOwner)?.Descriptor
                                : null);
 
-            if (oldOwner is null)
+            // A deleted file outside every project's folder: no folder owns it and there is no new
+            // side to borrow a project from, so the projects that globbed or linked it are asked.
+            // Dropping it here selected nothing for a deleted extension method that a call then
+            // bound past, while the real suite failed. If which project compiled it cannot be
+            // told, that is a full run; if none did, it was never code.
+            var oldOwners = new List<ProjectDescriptor>();
+            if (oldOwner is not null)
+            {
+                oldOwners.Add(oldOwner);
+            }
+
+            // Whether it moved or went, a file under no project's folder is asked about by every
+            // project: the folder fallback above names only the project the new side is in, and
+            // one that globbed the file from beside it lost code it is never asked about.
+            // Not for an edit in place: the file is still in a document, and the project that holds
+            // it is the one to ask.
+            if ((!file.ExistsOnNewSide || file.OldPath is not null) &&
+                FindOwningProject(workspace, Path.GetFullPath(Path.Combine(git.RepositoryRoot, oldPath))) is null)
+            {
+                var oldFromOutside = Path.GetFullPath(Path.Combine(git.RepositoryRoot, oldPath));
+                var compilers = linked.ProjectsCompiling(oldFromOutside);
+
+                // Unknown, and also none: the evaluation reads items as the project files state
+                // them, which leaves out what a condition, an item reference or an import this
+                // does not follow adds. "No project compiled it" is therefore not proof the file
+                // was data, and the one answer that cannot miss is to run everything.
+                if (compilers is null || compilers.Count == 0)
+                {
+                    compilationErrors.Add(
+                        $"{oldPath} was deleted or moved from outside every project folder and no project could be shown to have compiled it; " +
+                        "running everything rather than assuming it was data");
+                    continue;
+                }
+
+                oldOwners.AddRange(compilers);
+            }
+
+            if (oldOwners.Count == 0)
             {
                 continue;
             }
@@ -267,7 +304,8 @@ internal sealed partial class ChangeResolver(PhaseClock? clock = null)
             // the evaluation that would say for certain costs a quarter of a second a project.
             // Unsure in either direction keeps the match, which can only select more.
             var oldAbsolute = Path.GetFullPath(Path.Combine(git.RepositoryRoot, oldPath));
-            if (compiled.Count == 0 &&
+            if (oldOwner is not null &&
+                compiled.Count == 0 &&
                 !HasCompiledNeighbour(workspace, oldAbsolute) &&
                 linked.Compiles(oldAbsolute, FindOwningProject(workspace, oldAbsolute)) == false)
             {
@@ -279,16 +317,19 @@ internal sealed partial class ChangeResolver(PhaseClock? clock = null)
                 continue;
             }
 
-            if (!typeIndexes.TryGetValue(oldOwner.Name, out var index))
+            foreach (var owner in oldOwners.DistinctBy(o => o.Name, StringComparer.Ordinal))
             {
-                index = SourceTypeIndex.FromGraph(graph, oldOwner.Name, cancellationToken);
-                typeIndexes[oldOwner.Name] = index;
-            }
+                if (!typeIndexes.TryGetValue(owner.Name, out var index))
+                {
+                    index = SourceTypeIndex.FromGraph(graph, owner.Name, cancellationToken);
+                    typeIndexes[owner.Name] = index;
+                }
 
-            var oldSideStarted = Stopwatch.GetTimestamp();
-            changes.Merge(new OldSideResolver(index).Resolve(
-                oldContent, file.OldLines, oldOwner.Name, oldPath, ReadNewSide(absolute, file.ExistsOnNewSide && compiled.Count > 0), cancellationToken));
-            clock?.Record(nameof(PhaseTimings.OldSideResolveSeconds), oldSideStarted);
+                var oldSideStarted = Stopwatch.GetTimestamp();
+                changes.Merge(new OldSideResolver(index).Resolve(
+                    oldContent, file.OldLines, owner.Name, oldPath, ReadNewSide(absolute, file.ExistsOnNewSide && compiled.Count > 0), cancellationToken));
+                clock?.Record(nameof(PhaseTimings.OldSideResolveSeconds), oldSideStarted);
+            }
         }
 
         ResolveUnowned(workspace, graph, git.RepositoryRoot, unowned, byFile, fragments, changes, compilationErrors, cancellationToken);
