@@ -135,6 +135,162 @@ public sealed class SafetyModelTests
         Assert.Contains(CompilationHarness.KeyOf(compilation, "App.Widget"), changed.Keys);
     }
 
+    [Theory]
+    // Only the header line of a multi-line override changes: it becomes an overload.
+    [InlineData("public string Run(int n)", "public override string Run()", 6, 6)]
+    // The override is replaced in place by another member; git keeps its braces as context, so
+    // the old side shows two one-line ranges and neither covers the member.
+    [InlineData("public string Other()", "public override string Run()", 6, 6)]
+    public void A_removed_override_reaches_the_callers_that_now_bind_to_the_base_class(
+        string currentHeader, string oldHeader, int from, int to)
+    {
+        // Deleting `override Run()` leaves `Run(int)` matching the name, so the old side used to
+        // mark only that survivor and never reached the callers bound to Base.Run().
+        var current = $$"""
+            namespace App
+            {
+                public class Base { public virtual string Run() => "b"; }
+                public class Derived : Base
+                {
+                    {{currentHeader}}
+                    {
+                        return "d";
+                    }
+                    public string Run(int n) => "d";
+                }
+            }
+            """;
+        var atBase = $$"""
+            namespace App
+            {
+                public class Base { public virtual string Run() => "b"; }
+                public class Derived : Base
+                {
+                    {{oldHeader}}
+                    {
+                        return "d";
+                    }
+                    public string Run(int n) => "d";
+                }
+            }
+            """;
+
+        var compilation = CompilationHarness.Compile(current);
+        var index = SourceTypeIndex.FromGraph(CompilationHarness.BuildGraph(compilation, "App"), "App");
+
+        var changed = new OldSideResolver(index).Resolve(atBase, [new LineRange(from, to)], "App", "Derived.cs", current);
+
+        Assert.Contains(CompilationHarness.KeyOf(compilation, "App.Derived"), changed.Keys);
+    }
+
+    [Fact]
+    public void Editing_a_body_does_not_widen_to_the_type_while_the_member_header_is_unchanged()
+    {
+        // The old side widens to the type when a header changed, because a caller may now bind to
+        // something else. A one-line body edit changes no header, so it stays a member change.
+        const string current = """
+            namespace App
+            {
+                public class Base { public virtual int Run() => 1; }
+                public class Derived : Base
+                {
+                    public override int Run() => 3;
+                    public int Run(int n) => 2;
+                }
+            }
+            """;
+        var atBase = current.Replace("=> 3;", "=> 4;", StringComparison.Ordinal);
+
+        var compilation = CompilationHarness.Compile(current);
+        var index = SourceTypeIndex.FromGraph(CompilationHarness.BuildGraph(compilation, "App"), "App");
+
+        var changed = new OldSideResolver(index).Resolve(atBase, [new LineRange(6, 6)], "App", "Derived.cs", current);
+
+        Assert.DoesNotContain(CompilationHarness.KeyOf(compilation, "App.Derived"), changed.Keys);
+    }
+
+    [Theory]
+    // `Box<T>` in the same file has the same header, which must not vouch for `Box`.
+    [InlineData(
+        "namespace App { public class Box { public override string ToString() => \"d\"; public string ToString(int n) => \"d\"; } public class Box<T> { public override string ToString() => \"g\"; public string ToString(int n) => \"g\"; } }",
+        "namespace App { public class Box { public string ToString(int n) => \"d\"; } public class Box<T> { public override string ToString() => \"g\"; public string ToString(int n) => \"g\"; } }",
+        "App.Box")]
+    // The same type name in another namespace of the file must not vouch either.
+    [InlineData(
+        "namespace N1 { public class B { public virtual string Run() => \"b\"; } public class D : B { public override string Run() => \"d\"; public string Run(int n) => \"n\"; } } namespace N2 { public class D : N1.B { public override string Run() => \"d\"; public string Run(int n) => \"n\"; } }",
+        "namespace N1 { public class B { public virtual string Run() => \"b\"; } public class D : B { public string Run(int n) => \"n\"; } } namespace N2 { public class D : N1.B { public override string Run() => \"d\"; public string Run(int n) => \"n\"; } }",
+        "N1.D")]
+    // An interface member has no body, but it overloads like any other method.
+    [InlineData(
+        "namespace App { public interface I { int Get(int i); string Get(string k); } }",
+        "namespace App { public interface I { int Get(int i); } }",
+        "App.I")]
+    public void A_header_that_is_gone_is_not_vouched_for_by_a_look_alike(string atBase, string current, string type)
+    {
+        var compilation = CompilationHarness.Compile(current);
+        var index = SourceTypeIndex.FromGraph(CompilationHarness.BuildGraph(compilation, "App"), "App");
+
+        // One line in the source, so any range names it; the member that went is on that line.
+        var changed = new OldSideResolver(index).Resolve(atBase, [new LineRange(1, 1)], "App", "File.cs", current);
+
+        Assert.Contains(CompilationHarness.KeyOf(compilation, type), changed.Keys);
+    }
+
+    [Fact]
+    public void A_removed_operator_does_not_hide_a_type_header_edit_in_the_same_range()
+    {
+        const string current = """
+            namespace App
+            {
+                public struct Money { public static Money operator +(Money a, Money b) => b; }
+                public class Child : Second { }
+                public class First { public string Run() => "1"; }
+                public class Second { public string Run() => "2"; }
+            }
+            """;
+        var atBase = current
+            .Replace("=> b;", "=> a;", StringComparison.Ordinal)
+            .Replace("Child : Second", "Child : First", StringComparison.Ordinal);
+
+        var compilation = CompilationHarness.Compile(current);
+        var index = SourceTypeIndex.FromGraph(CompilationHarness.BuildGraph(compilation, "App"), "App");
+
+        var changed = new OldSideResolver(index).Resolve(atBase, [new LineRange(3, 4)], "App", "Money.cs", current);
+
+        Assert.Contains(CompilationHarness.KeyOf(compilation, "App.Child"), changed.Keys);
+    }
+
+    [Fact]
+    public void A_removed_indexer_beside_an_edited_member_still_reaches_the_type()
+    {
+        const string current = """
+            namespace App
+            {
+                public class Box
+                {
+                    public int X => 2;
+                }
+            }
+            """;
+        const string atBase = """
+            namespace App
+            {
+                public class Box
+                {
+                    public int this[int i] => 2;
+                    public int X => 1;
+                }
+            }
+            """;
+
+        var compilation = CompilationHarness.Compile(current);
+        var index = SourceTypeIndex.FromGraph(CompilationHarness.BuildGraph(compilation, "App"), "App");
+
+        var changed = new OldSideResolver(index).Resolve(atBase, [new LineRange(5, 6)], "App", "Box.cs");
+
+        Assert.Contains(CompilationHarness.KeyOf(compilation, "App.Box"), changed.Keys);
+    }
+
     [Fact]
     public void A_deleted_type_widens_to_the_whole_project()
     {

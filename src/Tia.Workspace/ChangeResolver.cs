@@ -286,7 +286,8 @@ internal sealed partial class ChangeResolver(PhaseClock? clock = null)
             }
 
             var oldSideStarted = Stopwatch.GetTimestamp();
-            changes.Merge(new OldSideResolver(index).Resolve(oldContent, file.OldLines, oldOwner.Name, oldPath, cancellationToken));
+            changes.Merge(new OldSideResolver(index).Resolve(
+                oldContent, file.OldLines, oldOwner.Name, oldPath, ReadNewSide(absolute, file.ExistsOnNewSide && compiled.Count > 0), cancellationToken));
             clock?.Record(nameof(PhaseTimings.OldSideResolveSeconds), oldSideStarted);
         }
 
@@ -467,6 +468,28 @@ internal sealed partial class ChangeResolver(PhaseClock? clock = null)
             }
 
             sources.Add(new BaseSource(absolutePath, baseContent));
+        }
+    }
+
+    /// <summary>
+    /// The file as the analysis sees it, so the old side can tell a member that was replaced from
+    /// one whose header is still there. Null when it cannot be read, which makes the old side
+    /// assume every touched header changed: a superset, so a read failure widens and never narrows.
+    /// </summary>
+    private static string? ReadNewSide(string absolutePath, bool existsOnNewSide)
+    {
+        if (!existsOnNewSide)
+        {
+            return null;
+        }
+
+        try
+        {
+            return File.ReadAllText(absolutePath);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return null;
         }
     }
 
