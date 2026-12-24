@@ -1,3 +1,4 @@
+using System.Text;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -27,6 +28,7 @@ public sealed class OldSideResolver(SourceTypeIndex typeIndex)
         IReadOnlyList<LineRange> changedLines,
         string projectName,
         string displayPath,
+        string? newFileContent = null,
         CancellationToken cancellationToken = default)
     {
         var result = new SymbolChangeSet();
@@ -40,6 +42,10 @@ public sealed class OldSideResolver(SourceTypeIndex typeIndex)
 
         var members = new List<(SyntaxNode Node, string Name, LineRange Lines)>();
         var types = new List<(SyntaxNode Node, LineRange Lines)>();
+        // The old file is parsed with no symbols too: a member inside one of its #if blocks is
+        // disabled text, never a node, so a neighbour's unchanged header could vouch for a member
+        // the old side cannot see. With directives on either side no header comparison is made.
+        var newHeaders = newFileContent is null || HasConditional(root) ? null : HeadersOf(newFileContent, cancellationToken);
 
         foreach (var node in root.DescendantNodesAndSelf())
         {
@@ -65,6 +71,12 @@ public sealed class OldSideResolver(SourceTypeIndex typeIndex)
 
                 case EnumMemberDeclarationSyntax enumMember:
                     members.Add((node, enumMember.Identifier.ValueText, ChangedSymbolResolver.Span(tree, node)));
+                    break;
+
+                // No name in the graph matches these (`Item`, `op_*`, `Finalize`), so the lookup falls
+                // back to the declaring type, which is the right answer for a changed or deleted one.
+                case IndexerDeclarationSyntax or OperatorDeclarationSyntax or ConversionOperatorDeclarationSyntax or DestructorDeclarationSyntax:
+                    members.Add((node, "<" + node.Kind() + ">", ChangedSymbolResolver.Span(tree, node)));
                     break;
 
                 case ConstructorDeclarationSyntax ctor:
@@ -98,18 +110,18 @@ public sealed class OldSideResolver(SourceTypeIndex typeIndex)
                     continue;
                 }
 
-                matchedMember = true;
-                ResolveMember(node, name, result, projectName, displayPath);
-            }
-
-            if (matchedMember)
-            {
-                continue;
+                matchedMember = matchedMember || !IsFallbackKind(node);
+                var possiblyDeleted = HeaderOf(oldFileContent, node) is { } oldHeader &&
+                                      range.Intersects(HeaderLines(tree, node, lines)) &&
+                                      newHeaders?.Contains(Qualified(node, oldHeader)) != true;
+                ResolveMember(node, name, possiblyDeleted, result, projectName, displayPath);
             }
 
             foreach (var (node, lines) in types)
             {
-                if (lines.Intersects(range))
+                // A range that also touches a type's own header (`class D` becoming `class D : B`)
+                // changes what its members bind to, whichever member it matched.
+                if (lines.Intersects(range) && (!matchedMember || range.Intersects(TypeHeaderLines(tree, node, lines))))
                 {
                     ResolveType(node, result, projectName, displayPath);
                 }
@@ -119,7 +131,137 @@ public sealed class OldSideResolver(SourceTypeIndex typeIndex)
         return result;
     }
 
-    private void ResolveMember(SyntaxNode node, string name, SymbolChangeSet result, string projectName, string displayPath)
+    /// <summary>
+    /// The lines of a member that say what it is - attributes, modifiers, type, name, parameters,
+    /// constraints - as opposed to what it does. Editing them changes which member callers bind to;
+    /// editing the body does not. A member whose body is on the header line has only header lines.
+    /// </summary>
+    private static LineRange HeaderLines(SyntaxTree tree, SyntaxNode node, LineRange lines)
+    {
+        var bodyStart = node switch
+        {
+            BaseMethodDeclarationSyntax method => method.Body?.OpenBraceToken ?? method.ExpressionBody?.ArrowToken,
+            PropertyDeclarationSyntax property => property.AccessorList?.OpenBraceToken ?? property.ExpressionBody?.ArrowToken,
+            IndexerDeclarationSyntax indexer => indexer.AccessorList?.OpenBraceToken ?? indexer.ExpressionBody?.ArrowToken,
+            _ => null,
+        };
+
+        return bodyStart is { } token
+            ? new LineRange(lines.Start, Math.Max(lines.Start, tree.GetLineSpan(token.Span).StartLinePosition.Line + 1))
+            : lines;
+    }
+
+    private static LineRange TypeHeaderLines(SyntaxTree tree, SyntaxNode node, LineRange lines) =>
+        node is BaseTypeDeclarationSyntax { OpenBraceToken.RawKind: not 0 } type
+            ? new LineRange(lines.Start, Math.Max(lines.Start, tree.GetLineSpan(type.OpenBraceToken.Span).StartLinePosition.Line + 1))
+            : lines;
+
+    /// <summary>The kinds whose graph name no syntax name matches, so they resolve to their type.</summary>
+    private static bool IsFallbackKind(SyntaxNode node) =>
+        node is IndexerDeclarationSyntax or OperatorDeclarationSyntax or ConversionOperatorDeclarationSyntax or DestructorDeclarationSyntax;
+
+    /// <summary>
+    /// The declaration up to its body, whitespace collapsed: modifiers, attributes, type, name and
+    /// parameters. Null for a member with no body to cut at (a field, an enum member), whose
+    /// declaration has no overloads to be confused with and falls back to its type when removed.
+    /// </summary>
+    private static string? HeaderOf(string content, SyntaxNode node)
+    {
+        var bodyStart = node switch
+        {
+            BaseMethodDeclarationSyntax method => method.Body?.OpenBraceToken ?? method.ExpressionBody?.ArrowToken,
+            PropertyDeclarationSyntax property => property.AccessorList?.OpenBraceToken ?? property.ExpressionBody?.ArrowToken,
+            IndexerDeclarationSyntax indexer => indexer.AccessorList?.OpenBraceToken ?? indexer.ExpressionBody?.ArrowToken,
+            _ => null,
+        };
+
+        // An interface, abstract, extern or partial method has no body to cut at; its header is the
+        // declaration up to the semicolon. They overload like any other method.
+        var end = bodyStart is { } token && token.SpanStart >= node.SpanStart
+            ? token.SpanStart
+            : node is MethodDeclarationSyntax { SemicolonToken.RawKind: not 0 } bodyless ? bodyless.SemicolonToken.SpanStart : -1;
+        if (end < 0)
+        {
+            return null;
+        }
+
+        var builder = new StringBuilder();
+        var space = false;
+        foreach (var character in content.AsSpan(node.SpanStart, end - node.SpanStart))
+        {
+            if (char.IsWhiteSpace(character))
+            {
+                space = builder.Length > 0;
+                continue;
+            }
+
+            if (space)
+            {
+                builder.Append(' ');
+                space = false;
+            }
+
+            builder.Append(character);
+        }
+
+        return builder.ToString();
+    }
+
+    private static bool HasConditional(SyntaxNode root) =>
+        root.DescendantTrivia().Any(trivia => trivia.IsKind(SyntaxKind.IfDirectiveTrivia));
+
+    /// <summary>
+    /// The header qualified by its enclosing namespaces and types, each with its type-parameter count: `Box` and
+    /// `Box&lt;T&gt;` are different types that a path of names alone would merge.
+    /// </summary>
+    private static string Qualified(SyntaxNode node, string header)
+    {
+        var builder = new StringBuilder();
+        for (var ancestor = node.Parent; ancestor is not null; ancestor = ancestor.Parent)
+        {
+            switch (ancestor)
+            {
+                case BaseTypeDeclarationSyntax type:
+                    builder.Insert(0, type.Identifier.ValueText + "`" + ((type as TypeDeclarationSyntax)?.TypeParameterList?.Parameters.Count ?? 0) + "/");
+                    break;
+                case BaseNamespaceDeclarationSyntax @namespace:
+                    builder.Insert(0, @namespace.Name + "/");
+                    break;
+            }
+        }
+
+        return builder.Append('|').Append(header).ToString();
+    }
+
+    /// <summary>
+    /// The headers of every member in the new file, keyed by the type they are in. An old member
+    /// whose header is still there, in the same type, has not been replaced by something else.
+    /// </summary>
+    private static HashSet<string>? HeadersOf(string content, CancellationToken cancellationToken)
+    {
+        var headers = new HashSet<string>(StringComparer.Ordinal);
+        var root = CSharpSyntaxTree.ParseText(content, cancellationToken: cancellationToken).GetRoot(cancellationToken);
+
+        // Parsed with no symbols defined, so a header the project compiles out would read as still
+        // there. With conditional directives in the file there is nothing safe to say: null makes
+        // the caller treat every touched header as changed, which is a superset.
+        if (HasConditional(root))
+        {
+            return null;
+        }
+
+        foreach (var node in root.DescendantNodes().Where(n => n is MethodDeclarationSyntax or PropertyDeclarationSyntax))
+        {
+            if (node.FirstAncestorOrSelf<BaseTypeDeclarationSyntax>() is not null && HeaderOf(content, node) is { } header)
+            {
+                headers.Add(Qualified(node, header));
+            }
+        }
+
+        return headers;
+    }
+
+    private void ResolveMember(SyntaxNode node, string name, bool possiblyDeleted, SymbolChangeSet result, string projectName, string displayPath)
     {
         var owningType = node.FirstAncestorOrSelf<BaseTypeDeclarationSyntax>();
         if (owningType is null)
@@ -142,6 +284,13 @@ public sealed class OldSideResolver(SourceTypeIndex typeIndex)
             foreach (var match in matches)
             {
                 result.Add(match);
+            }
+
+            // A superset, so it cannot cause a miss: the declaring type fans out to every member,
+            // which reaches the callers of a sibling that was deleted rather than edited.
+            if (possiblyDeleted)
+            {
+                result.Add(typeKey);
             }
         }
     }
