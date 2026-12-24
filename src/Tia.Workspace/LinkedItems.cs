@@ -37,6 +37,7 @@ internal sealed class LinkedItems(LoadedWorkspace workspace, string repositoryRo
     private EvaluatedLinks? _evaluated;
 
     private readonly Dictionary<string, CompileItems?> _compileItems = new(PathComparer);
+    private readonly Dictionary<(string ProjectFile, string? TargetFramework), CompileItems?> _compileItemsByFramework = [];
 
     /// <summary>
     /// Projects the workspace shows including <paramref name="absolutePath"/>: as a document, an
@@ -138,6 +139,58 @@ internal sealed class LinkedItems(LoadedWorkspace workspace, string repositoryRo
         }
 
         return false;
+    }
+
+    private const int EvaluateAllLimit = 60;
+
+    /// <summary>
+    /// The projects that compile the C# file at <paramref name="absolutePath"/>, as their project
+    /// files say; null when one that could has not been evaluated, so the answer is unknown.
+    /// </summary>
+    /// <remarks>
+    /// For a file deleted from outside every project's folder. It is in no workspace document and
+    /// under no folder, so nothing else says whose code it was - and a project whose only file from
+    /// outside its folder was this one no longer looks like it links anything, so every project is
+    /// asked rather than those that do. Evaluating costs a quarter of a second each, so a solution
+    /// of more than <see cref="EvaluateAllLimit"/> projects is reported as unknown instead.
+    /// </remarks>
+    public IReadOnlyList<ProjectDescriptor>? ProjectsCompiling(string absolutePath)
+    {
+        var found = new List<ProjectDescriptor>();
+
+        // One evaluation per framework a project is loaded for, with that framework set: an item
+        // conditioned on `$(TargetFramework)` is absent from an evaluation that sets none.
+        var contexts = workspace.Projects
+            .Select(p => p.Descriptor)
+            .DistinctBy(d => (d.FilePath.ToUpperInvariant(), d.TargetFramework))
+            .ToList();
+
+        if (contexts.Count > EvaluateAllLimit)
+        {
+            return null;
+        }
+
+        foreach (var descriptor in contexts)
+        {
+            var key = (descriptor.FilePath, descriptor.TargetFramework);
+            if (!_compileItemsByFramework.TryGetValue(key, out var items))
+            {
+                items = EvaluateCompile(descriptor.FilePath, descriptor.TargetFramework);
+                _compileItemsByFramework[key] = items;
+            }
+
+            if (items is null)
+            {
+                return null;
+            }
+
+            if (items.Literal.Contains(absolutePath) || items.Globs.Any(g => g.IsMatch(absolutePath)))
+            {
+                found.Add(descriptor);
+            }
+        }
+
+        return found;
     }
 
     /// <summary>Projects whose evaluation failed, so whatever they link is unknown.</summary>
@@ -347,9 +400,11 @@ internal sealed class LinkedItems(LoadedWorkspace workspace, string repositoryRo
     /// <summary>A project's <c>Compile</c> items: the literal paths, and the globs net of their excludes and removes.</summary>
     private sealed record CompileItems(HashSet<string> Literal, IReadOnlyList<Microsoft.Build.Globbing.IMSBuildGlob> Globs);
 
-    private static CompileItems? EvaluateCompile(string projectFile)
+    private static CompileItems? EvaluateCompile(string projectFile, string? targetFramework = null)
     {
-        using var collection = new ProjectCollection();
+        using var collection = targetFramework is null
+            ? new ProjectCollection()
+            : new ProjectCollection(new Dictionary<string, string> { ["TargetFramework"] = targetFramework });
         try
         {
             var project = collection.LoadProject(projectFile);
