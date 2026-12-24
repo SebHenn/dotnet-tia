@@ -175,7 +175,9 @@ public sealed class GraphCache
     //     graph is built by Roslyn 5.12 on net10.0 (#216).
     // 23: whether a test's class is a parameterised or generic NUnit fixture, which decides how a
     //     filter has to name it.
-    private const int FormatVersion = 23;
+    // 24: reflection through `?.` and through a bare call brought in by `using static` is found,
+    //     so a project's reflecting members, which seed the graph, differ from before.
+    private const int FormatVersion = 24;
 
     public required string SdkVersion { get; init; }
 
