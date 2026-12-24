@@ -246,6 +246,7 @@ public sealed partial class ReferenceGraphBuilder
         }
 
         AddUnionReads(graph, model, node, source, cancellationToken);
+        AddImplicitMemberReads(graph, model, node, source, cancellationToken);
 
         switch (node)
         {
@@ -255,6 +256,8 @@ public sealed partial class ReferenceGraphBuilder
             case ConstructorInitializerSyntax:
             case PrimaryConstructorBaseTypeSyntax:
             case ElementAccessExpressionSyntax:
+            case ElementBindingExpressionSyntax:
+            case ImplicitElementAccessSyntax:
             case InvocationExpressionSyntax:
             case BinaryExpressionSyntax:
             case PrefixUnaryExpressionSyntax:

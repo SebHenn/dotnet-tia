@@ -177,7 +177,10 @@ public sealed class GraphCache
     //     filter has to name it.
     // 24: reflection through `?.` and through a bare call brought in by `using static` is found,
     //     so a project's reflecting members, which seed the graph, differ from before.
-    private const int FormatVersion = 24;
+    // 25: the Length, Count and Slice behind an index or range, GetPinnableReference behind fixed,
+    //     operator true and false behind a condition or && and ||, and the == of a tuple
+    //     comparison's elements are references (TR3).
+    private const int FormatVersion = 25;
 
     public required string SdkVersion { get; init; }
 
