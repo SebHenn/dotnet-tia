@@ -113,6 +113,15 @@ public sealed class GitClient : IGitClient
     /// than passed whole because a large change would otherwise build a command line past the
     /// platform limit - the same constraint the test filters already respect - and rather than
     /// omitting the pathspec entirely, which would diff files nobody asked about.
+    /// <para>
+    /// Past one call's worth of paths the pathspec is dropped after all. Git pairs renames among
+    /// the files it is given, so a diff cut into pieces pairs differently from the whole one that
+    /// <c>--name-status</c> reported: a rename whose halves land in different calls reads as an
+    /// addition and a deletion, and even one kept together can pair with a different file once an
+    /// unrelated deletion is left out. The old side's ranges then collapse to line 1 and a deleted
+    /// override is never looked for. One unrestricted diff sees the same file set as the
+    /// name-status and pairs the same way; the extra files it returns are never looked up.
+    /// </para>
     /// </remarks>
     public IEnumerable<string> HunksInChunks(string baseCommit, IReadOnlyList<string> paths)
     {
@@ -120,10 +129,7 @@ public sealed class GitClient : IGitClient
 
         const int PathsPerCall = 100;
 
-        for (var offset = 0; offset < paths.Count; offset += PathsPerCall)
-        {
-            yield return Hunks(baseCommit, [.. paths.Skip(offset).Take(PathsPerCall)]);
-        }
+        yield return Hunks(baseCommit, paths.Count <= PathsPerCall ? paths : []);
     }
 
     public IReadOnlyList<string> UntrackedFiles() =>
