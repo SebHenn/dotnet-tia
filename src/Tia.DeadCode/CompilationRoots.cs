@@ -157,6 +157,161 @@ public static class CompilationRoots
         }
     }
 
+    private static readonly HashSet<string> RuntimeCalled = new(StringComparer.Ordinal)
+    {
+        "System.Runtime.CompilerServices.ModuleInitializerAttribute",
+        "System.Runtime.InteropServices.UnmanagedCallersOnlyAttribute",
+        "Microsoft.JSInterop.JSInvokableAttribute",
+    };
+
+    private static readonly HashSet<string> DeclaredUsed = new(StringComparer.Ordinal)
+    {
+        "JetBrains.Annotations.UsedImplicitlyAttribute",
+        "JetBrains.Annotations.PublicAPIAttribute",
+    };
+
+    /// <summary>
+    /// What an annotation says something outside the source will use: a module initializer the
+    /// runtime runs, a method native code or JavaScript calls, a member or type the author marked
+    /// <c>[UsedImplicitly]</c> or <c>[PublicAPI]</c>, and what <c>[DynamicDependency]</c> and
+    /// <c>[UnsafeAccessor]</c> name by string.
+    /// </summary>
+    /// <remarks>
+    /// Without these, a <c>[ModuleInitializer]</c> in an application has no caller and is reported
+    /// - and <c>fix</c> deletes it: the build passes and the start-up code is gone. Every root here
+    /// can only hide a finding, never add one, so a target resolved too widely (every member of the
+    /// type a dependency names, every overload of a name) costs a missed cleanup and nothing else.
+    /// An attribute is read by its full name, so a project that declares its own
+    /// <c>UsedImplicitlyAttribute</c> in another namespace is not mistaken for ReSharper's.
+    /// </remarks>
+    public static IEnumerable<string> AnnotatedRoots(Compilation compilation, CancellationToken cancellationToken = default)
+    {
+        foreach (var type in ReferenceGraphBuilder.EnumerateSourceTypes(compilation, cancellationToken))
+        {
+            foreach (var key in AnnotatedIn(type, compilation))
+            {
+                yield return key;
+            }
+
+            foreach (var member in type.GetMembers())
+            {
+                if (member is INamedTypeSymbol)
+                {
+                    continue;
+                }
+
+                foreach (var key in AnnotatedIn(member, compilation))
+                {
+                    yield return key;
+                }
+
+                // `[UsedImplicitly]` on a type reaches what it declares, as ReSharper reads it.
+                if (type.GetAttributes().Any(a => DeclaredUsed.Contains(Name(a))) && SymbolKeys.For(SymbolKeys.Normalize(member)) is { } memberKey)
+                {
+                    yield return memberKey;
+                }
+            }
+        }
+    }
+
+    private static IEnumerable<string> AnnotatedIn(ISymbol symbol, Compilation compilation)
+    {
+        foreach (var attribute in symbol.GetAttributes())
+        {
+            var name = Name(attribute);
+
+            if ((RuntimeCalled.Contains(name) || DeclaredUsed.Contains(name)) && SymbolKeys.For(SymbolKeys.Normalize(symbol)) is { } own)
+            {
+                yield return own;
+            }
+
+            if (name == "System.Diagnostics.CodeAnalysis.DynamicDependencyAttribute")
+            {
+                foreach (var key in DynamicDependencyTargets(attribute, symbol, compilation))
+                {
+                    yield return key;
+                }
+            }
+
+            if (name == "System.Runtime.CompilerServices.UnsafeAccessorAttribute" && symbol is IMethodSymbol accessor)
+            {
+                foreach (var key in UnsafeAccessorTargets(attribute, accessor))
+                {
+                    yield return key;
+                }
+            }
+        }
+    }
+
+    private static string Name(AttributeData attribute) => attribute.AttributeClass?.ToDisplayString() ?? string.Empty;
+
+    /// <summary>
+    /// The type a dependency names - by <c>typeof</c>, by metadata name, or the declaring type when
+    /// only a member signature is given - with all its members: a signature string is not worth
+    /// parsing for what it can only over-root.
+    /// </summary>
+    private static IEnumerable<string> DynamicDependencyTargets(AttributeData attribute, ISymbol annotated, Compilation compilation)
+    {
+        var types = new List<ITypeSymbol>();
+        foreach (var argument in attribute.ConstructorArguments)
+        {
+            types.AddRange(TypesIn(argument));
+            if (argument.Kind == TypedConstantKind.Primitive && argument.Value is string text && text.Length > 0 &&
+                compilation.GetTypeByMetadataName(text) is { } byName)
+            {
+                types.Add(byName);
+            }
+        }
+
+        // Only a member signature: it names a member of the annotated one's own type.
+        if (types.Count == 0 && annotated.ContainingType is { } own)
+        {
+            types.Add(own);
+        }
+
+        foreach (var type in types)
+        {
+            if (SymbolKeys.For(SymbolKeys.Normalize(type)) is { } typeKey)
+            {
+                yield return typeKey;
+            }
+
+            foreach (var member in type.GetMembers())
+            {
+                if (SymbolKeys.For(SymbolKeys.Normalize(member)) is { } key)
+                {
+                    yield return key;
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// The member an <c>[UnsafeAccessor]</c> extern method reads: on its first parameter's type, or
+    /// a type it derives from, under <c>Name</c> or else the extern method's own name. A constructor
+    /// accessor names no member, so every constructor of the type is rooted.
+    /// </summary>
+    private static IEnumerable<string> UnsafeAccessorTargets(AttributeData attribute, IMethodSymbol accessor)
+    {
+        var kind = attribute.ConstructorArguments.Length > 0 && attribute.ConstructorArguments[0].Value is int value ? value : -1;
+        var target = kind == 0 ? accessor.ReturnType : accessor.Parameters.FirstOrDefault()?.Type;
+        var memberName = attribute.NamedArguments.FirstOrDefault(named => named.Key == "Name").Value.Value as string ?? accessor.Name;
+
+        for (var type = target; type is not null; type = type.BaseType)
+        {
+            foreach (var member in type.GetMembers())
+            {
+                var named = kind == 0
+                    ? member is IMethodSymbol { MethodKind: MethodKind.Constructor }
+                    : string.Equals(member.Name, memberName, StringComparison.Ordinal);
+                if (named && SymbolKeys.For(SymbolKeys.Normalize(member)) is { } key)
+                {
+                    yield return key;
+                }
+            }
+        }
+    }
+
     /// <summary>
     /// Members, declared on the type or inherited from a base class, that satisfy an interface
     /// declared outside the solution: <c>void IXmlSerializable.WriteXml</c>, or <c>Dispose</c> on a
