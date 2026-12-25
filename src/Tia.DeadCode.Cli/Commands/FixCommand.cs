@@ -106,61 +106,53 @@ public static class FixCommand
             var safe = verdicts.Where(verdict => verdict.Outcome == DeletionOutcome.Safe).Select(verdict => verdict.Finding).ToList();
             var plan = DeadCodeFixer.Plan(root, projects, safe, cancellationToken);
 
-            foreach (var finding in plan.Deleted)
+            // Before anything is printed as deleted: a file that cannot be written back safely is
+            // kept, and so are the findings in it (TR11).
+            var inputs = FixApplier.Read(root, plan.Files.Keys);
+            var deleted = plan.Deleted.Where(finding => !inputs.Left.ContainsKey(finding.File)).ToList();
+            var kept = plan.Skipped.Concat(plan.Deleted.Where(finding => inputs.Left.ContainsKey(finding.File))
+                .Select(finding => (finding, $"its file is kept: {inputs.Left[finding.File]}"))).ToList();
+
+            foreach (var finding in deleted)
             {
                 Console.Out.WriteLine(string.Create(CultureInfo.InvariantCulture, $"  delete {finding.File}:{finding.Line} {finding.Symbol}"));
             }
 
-            foreach (var (finding, reason) in plan.Skipped)
+            foreach (var (finding, reason) in kept)
             {
                 Console.Out.WriteLine(string.Create(CultureInfo.InvariantCulture, $"  keep   {finding.File}:{finding.Line} {finding.Symbol} ({reason})"));
             }
 
-            var left = report.Findings.Count - plan.Deleted.Count;
-            Console.Out.WriteLine(string.Create(CultureInfo.InvariantCulture, $"{plan.Deleted.Count:N0} of {report.Findings.Count:N0} deletable; {left:N0} stay."));
+            var left = report.Findings.Count - deleted.Count;
+            Console.Out.WriteLine(string.Create(CultureInfo.InvariantCulture, $"{deleted.Count:N0} of {report.Findings.Count:N0} deletable; {left:N0} stay."));
 
-            if (preview || plan.Files.Count == 0)
+            if (preview || inputs.Originals.Count == 0)
             {
                 return ExitCodes.Clean;
             }
 
-            // Bytes, not text: a file that starts with a byte-order mark must still start with one,
-            // and a revert must give back exactly what was there. A file in an encoding other than
-            // UTF-8 is left alone, because text read as UTF-8 would be written back damaged.
-            var originals = new Dictionary<string, byte[]>(StringComparer.Ordinal);
-            foreach (var (file, text) in plan.Files)
+            Console.Out.WriteLine($"Rewriting {inputs.Originals.Count:N0} files, then building to check...");
+
+            // The oracle checked each deletion in memory; the build is what the compiler says about
+            // them all together. Anything it dislikes undoes the whole fix, because naming which
+            // deletion it disliked is a guess. So does cancelling, or anything throwing: the files
+            // are put back before the exception goes on.
+            string[] errors = [];
+            var built = FixApplier.Apply(root, plan.Files, inputs.Originals, () =>
             {
-                var full = Path.GetFullPath(file, root);
-                var bytes = await File.ReadAllBytesAsync(full, cancellationToken).ConfigureAwait(false);
-                if (bytes is [0xFF, 0xFE, ..] or [0xFE, 0xFF, ..])
-                {
-                    Console.Out.WriteLine($"  keep   {file} (it is not UTF-8)");
-                    continue;
-                }
+                var build = ProcessRunner.Run("dotnet", ["build", solutionPath, "--nologo", "-v", "q"], root, cancellationToken: cancellationToken);
+                errors = [.. build.StandardOutput.Split('\n').Where(line => line.Contains("error ", StringComparison.Ordinal)).Distinct().Take(10)];
+                return build.Succeeded;
+            });
 
-                originals[full] = bytes;
-                var encoding = new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: bytes is [0xEF, 0xBB, 0xBF, ..]);
-                await File.WriteAllBytesAsync(full, [.. encoding.GetPreamble(), .. encoding.GetBytes(text)], cancellationToken).ConfigureAwait(false);
-            }
-
-            Console.Out.WriteLine($"Rewrote {originals.Count:N0} files; building to check...");
-            var build = ProcessRunner.Run("dotnet", ["build", solutionPath, "--nologo", "-v", "q"], root, cancellationToken: cancellationToken);
-            if (build.Succeeded)
+            if (built)
             {
                 Console.Out.WriteLine("The build passed. Review with `git diff`; tests were not run.");
                 return ExitCodes.Clean;
             }
 
-            // The oracle checked each deletion in memory; the build is what the compiler says about
-            // them all together. Anything it dislikes undoes the whole fix, because naming which
-            // deletion it disliked is a guess.
-            foreach (var (full, text) in originals)
-            {
-                await File.WriteAllBytesAsync(full, text, cancellationToken).ConfigureAwait(false);
-            }
-
             Console.Error.WriteLine("The build failed after the fix, so every file was put back:");
-            foreach (var line in build.StandardOutput.Split('\n').Where(line => line.Contains("error ", StringComparison.Ordinal)).Distinct().Take(10))
+            foreach (var line in errors)
             {
                 Console.Error.WriteLine("  " + line.Trim());
             }
