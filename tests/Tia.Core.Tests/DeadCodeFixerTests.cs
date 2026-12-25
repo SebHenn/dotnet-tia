@@ -39,6 +39,40 @@ public sealed class DeadCodeFixerTests
     }
 
     [Fact]
+    public void A_field_whose_initializer_runs_code_stays_and_so_does_the_method_it_calls()
+    {
+        // `_registration` is never read, but initialising it registers something. Deleting the
+        // field and then the method it called builds, and the program does less.
+        var projects = new[]
+        {
+            new OracleProject("P", CompilationHarness.CompileValid(
+                """
+                public static class Program
+                {
+                    private static int _calls;
+                    private static readonly int _registration = Register();
+                    private static readonly int _label = 5;
+                    private static int Register() => ++_calls;
+                    public static int Main() => _calls;
+                }
+                """), []),
+        };
+        Finding[] findings =
+        [
+            At(4, "Program._registration", "field"),
+            At(5, "Program._label", "field"),
+            At(6, "Program.Register()"),
+        ];
+
+        var verdicts = DeadCodeFixer.Verdicts(Root, projects, findings, includeLowConfidence: false);
+        var plan = DeadCodeFixer.Plan(Root, projects, verdicts.Where(v => v.Outcome == DeletionOutcome.Safe).Select(v => v.Finding).ToList());
+
+        Assert.Equal(["Program._label"], plan.Deleted.Select(f => f.Symbol));
+        Assert.DoesNotContain(verdicts, v => v.Finding.Symbol == "Program._registration" && v.Outcome == DeletionOutcome.Safe);
+        Assert.DoesNotContain(verdicts, v => v.Finding.Symbol == "Program.Register()" && v.Outcome == DeletionOutcome.Safe);
+    }
+
+    [Fact]
     public void A_deleted_method_takes_its_doc_comment_and_leaves_the_rest_as_it_was()
     {
         var plan = Plan("""
