@@ -67,6 +67,7 @@ public static class ExplainCommand
         var command = new Command("explain", "Show why a test was, or was not, selected.");
         common.AddTo(command);
         command.Options.Add(common.NoServer);
+        command.Options.Add(common.Configuration);
         command.Options.Add(symbol);
         command.Arguments.Add(testArgument);
 

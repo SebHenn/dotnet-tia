@@ -60,7 +60,7 @@ public sealed class ServerHost(string repositoryRoot, string solutionPath, strin
         using var hangup = OperatingSystem.IsWindows() ? null : PosixSignalRegistration.Create(PosixSignal.SIGHUP, c => c.Cancel = true);
 
         _log.WriteLine($"{Now()} loading {solutionPath}");
-        using var resident = await ResidentWorkspace.OpenAsync(solutionPath, repositoryRoot, null, null, cancellationToken).ConfigureAwait(false);
+        using var resident = await ResidentWorkspace.OpenAsync(solutionPath, repositoryRoot, null, null, null, cancellationToken).ConfigureAwait(false);
         _loads = 1;
         _snapshot = BuildInputs.Take(repositoryRoot);
         _log.WriteLine($"{Now()} loaded; listening on {pipeName}");

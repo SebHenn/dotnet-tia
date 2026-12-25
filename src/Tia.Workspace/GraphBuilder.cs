@@ -75,7 +75,7 @@ internal sealed class GraphBuilder(AnalysisOptions options, Action<string> log, 
         CancellationToken cancellationToken)
     {
         var sdkVersion = RuntimeInformation.FrameworkDescription;
-        var cachePath = Path.Combine(options.ResolvedCacheDirectory, GraphCache.FileName(solutionPath, sdkVersion, options.TypeFlow));
+        var cachePath = Path.Combine(options.ResolvedCacheDirectory, GraphCache.FileName(solutionPath, sdkVersion, options.TypeFlow, options.Configuration));
         var useCache = options.UseCache && !IsCommitted(cachePath);
         var cache = useCache ? GraphCache.TryLoad(cachePath, sdkVersion) : null;
         var fresh = GraphCache.Empty(sdkVersion);

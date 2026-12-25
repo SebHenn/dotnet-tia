@@ -347,8 +347,18 @@ public sealed class CommonOptions
     /// </summary>
     public IEnumerable<Option> Selection =>
     [
-        FailOnUntested, Annotations, CodeQualityFile, Summary, Shard, ShardDurations, ReportSkipped, ReportInventory, ReportFile, NoServer,
+        FailOnUntested, Annotations, CodeQualityFile, Summary, Shard, ShardDurations, ReportSkipped, ReportInventory, ReportFile, NoServer, Configuration,
     ];
+
+    /// <summary>
+    /// The configuration the tests run in. It is read by the analysis, not only handed to the
+    /// build and the runner: <c>#if RELEASE</c> code is disabled text under Debug, so an edit in it
+    /// would select nothing (T1).
+    /// </summary>
+    public Option<string?> Configuration { get; } = new("--configuration", "-c")
+    {
+        Description = "The configuration the tests run in, such as Release. Analysis reads the code as that configuration compiles it, so an edit inside `#if RELEASE` selects its tests. With `run` it is also the build's and the runner's, and keeps the build running alongside the analysis. A running `tia server` serves only the default configuration, so this analyses in this process.",
+    };
 
     /// <summary>
     /// Adds the shared options to a command, minus any the command would ignore.
@@ -412,6 +422,7 @@ public sealed class CommonOptions
             TypeFlow = parseResult.GetValue(TypeFlow),
             CheckEveryChange = parseResult.GetValue(FailOnUntested),
             ReportSkipped = parseResult.GetValue(ReportSkipped),
+            Configuration = parseResult.GetValue(Configuration) is { Length: > 0 } configuration ? configuration : null,
             Log = log,
         };
 

@@ -237,7 +237,7 @@ internal sealed class LinkedItems(LoadedWorkspace workspace, string repositoryRo
                 continue;
             }
 
-            using var collection = new ProjectCollection();
+            using var collection = new ProjectCollection(Globals());
             Microsoft.Build.Evaluation.Project project;
             try
             {
@@ -400,11 +400,21 @@ internal sealed class LinkedItems(LoadedWorkspace workspace, string repositoryRo
     /// <summary>A project's <c>Compile</c> items: the literal paths, and the globs net of their excludes and removes.</summary>
     private sealed record CompileItems(HashSet<string> Literal, IReadOnlyList<Microsoft.Build.Globbing.IMSBuildGlob> Globs);
 
-    private static CompileItems? EvaluateCompile(string projectFile, string? targetFramework = null)
+    /// <summary>The properties the workspace was opened with, so a project is evaluated as the analysis read it.</summary>
+    private Dictionary<string, string> Globals(string? targetFramework = null)
     {
-        using var collection = targetFramework is null
-            ? new ProjectCollection()
-            : new ProjectCollection(new Dictionary<string, string> { ["TargetFramework"] = targetFramework });
+        var globals = workspace.GlobalProperties.ToDictionary(p => p.Key, p => p.Value, StringComparer.Ordinal);
+        if (targetFramework is not null)
+        {
+            globals["TargetFramework"] = targetFramework;
+        }
+
+        return globals;
+    }
+
+    private CompileItems? EvaluateCompile(string projectFile, string? targetFramework = null)
+    {
+        using var collection = new ProjectCollection(Globals(targetFramework));
         try
         {
             var project = collection.LoadProject(projectFile);

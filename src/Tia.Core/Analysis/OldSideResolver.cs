@@ -29,6 +29,7 @@ public sealed class OldSideResolver(SourceTypeIndex typeIndex)
         string projectName,
         string displayPath,
         string? newFileContent = null,
+        CSharpParseOptions? parseOptions = null,
         CancellationToken cancellationToken = default)
     {
         var result = new SymbolChangeSet();
@@ -37,7 +38,12 @@ public sealed class OldSideResolver(SourceTypeIndex typeIndex)
             return result;
         }
 
-        var tree = CSharpSyntaxTree.ParseText(oldFileContent, path: displayPath, cancellationToken: cancellationToken);
+        // With the symbols the project compiles under, when they are known: a member inside
+        // `#if RELEASE` is disabled text to a parse without them, never a node, so a rename or a
+        // deleted file there matched nothing and the callers were not reached (T1). The old side is
+        // read under the project file as it stands, which a selective analysis can rely on for the
+        // reason `OldSideResolver`'s callers give: a changed build file runs everything.
+        var tree = CSharpSyntaxTree.ParseText(oldFileContent, parseOptions, path: displayPath, cancellationToken: cancellationToken);
         var root = tree.GetRoot(cancellationToken);
 
         var members = new List<(SyntaxNode Node, string Name, LineRange Lines)>();
@@ -45,7 +51,7 @@ public sealed class OldSideResolver(SourceTypeIndex typeIndex)
         // The old file is parsed with no symbols too: a member inside one of its #if blocks is
         // disabled text, never a node, so a neighbour's unchanged header could vouch for a member
         // the old side cannot see. With directives on either side no header comparison is made.
-        var newHeaders = newFileContent is null || HasConditional(root) ? null : HeadersOf(newFileContent, cancellationToken);
+        var newHeaders = newFileContent is null || HasConditional(root) ? null : HeadersOf(newFileContent, parseOptions, cancellationToken);
 
         foreach (var node in root.DescendantNodesAndSelf())
         {
@@ -237,10 +243,10 @@ public sealed class OldSideResolver(SourceTypeIndex typeIndex)
     /// The headers of every member in the new file, keyed by the type they are in. An old member
     /// whose header is still there, in the same type, has not been replaced by something else.
     /// </summary>
-    private static HashSet<string>? HeadersOf(string content, CancellationToken cancellationToken)
+    private static HashSet<string>? HeadersOf(string content, CSharpParseOptions? parseOptions, CancellationToken cancellationToken)
     {
         var headers = new HashSet<string>(StringComparer.Ordinal);
-        var root = CSharpSyntaxTree.ParseText(content, cancellationToken: cancellationToken).GetRoot(cancellationToken);
+        var root = CSharpSyntaxTree.ParseText(content, parseOptions, cancellationToken: cancellationToken).GetRoot(cancellationToken);
 
         // Parsed with no symbols defined, so a header the project compiles out would read as still
         // there. With conditional directives in the file there is nothing safe to say: null makes

@@ -86,7 +86,7 @@ public sealed class ResidentWorkspaceTests(XunitFixtureRepository repository) : 
         };
 
         var bound = WorkspaceLoader.Bind(
-            adhoc.CurrentSolution, repository.AnalysisRoot, [], descriptors, null, null, null, TestContext.Current.CancellationToken);
+            adhoc.CurrentSolution, repository.AnalysisRoot, [], descriptors, null, null, null, new Dictionary<string, string>(), TestContext.Current.CancellationToken);
 
         Assert.Equal(
             ["Shared(net10.0)", "Shared(net9.0)"],

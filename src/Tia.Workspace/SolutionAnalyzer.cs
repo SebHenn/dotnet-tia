@@ -201,7 +201,7 @@ public sealed class SolutionAnalyzer(AnalysisOptions options, WorkspaceSource? w
         // by a resident process is owned by that process, and its `LoadedWorkspace` says so.
         var loadStarted = Stopwatch.GetTimestamp();
         using var workspace = workspaceSource is null
-            ? await WorkspaceLoader.LoadAsync(solutionPath, options.RepositoryRoot, _log, _clock, cancellationToken).ConfigureAwait(false)
+            ? await WorkspaceLoader.LoadAsync(solutionPath, options.RepositoryRoot, _log, _clock, options.Configuration, cancellationToken).ConfigureAwait(false)
             : await workspaceSource(_clock, cancellationToken).ConfigureAwait(false);
         _clock.Record(nameof(PhaseTimings.WorkspaceLoadSeconds), loadStarted);
 

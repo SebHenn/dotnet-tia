@@ -90,13 +90,6 @@ public static class RunCommand
             Description = "Run the selected tests that failed last time first, and record this run's failures for next time. Changes the order only.",
         };
 
-        // An option of run's own rather than a passthrough, so that build-ahead can apply it to the
-        // build as well as to the tests instead of being switched off by it (#117).
-        var configuration = new Option<string?>("--configuration", "-c")
-        {
-            Description = "Build and test this configuration, such as Release. Unlike passing it after --, it keeps the build running alongside the analysis.",
-        };
-
         // Run's own, so that each runner is asked in its own dialect - which a hand-written
         // `-- --logger trx` gets wrong for Microsoft.Testing.Platform - and the build-ahead stays on.
         var resultsDirectory = new Option<string?>("--results-directory")
@@ -148,7 +141,6 @@ public static class RunCommand
         command.Options.Add(failedFirst);
         command.Options.Add(recordDurations);
         command.Options.Add(parallel);
-        command.Options.Add(configuration);
         command.Options.Add(resultsDirectory);
         command.Options.Add(fromReport);
         foreach (var option in common.Selection)
@@ -161,7 +153,25 @@ public static class RunCommand
             var verbose = parseResult.GetValue(common.Verbose);
             var options = common.Read(parseResult, verbose ? Console.Error.WriteLine : null);
             var passthrough = parseResult.UnmatchedTokens.ToList();
-            var configurationName = parseResult.GetValue(configuration) is { Length: > 0 } named ? named : null;
+            // An option of the commands' own rather than a passthrough, so that build-ahead can
+            // apply it to the build as well as to the tests instead of being switched off by it
+            // (#117), and the analysis can read the code as that configuration compiles it (T1).
+            // Also when it is given the way a `dotnet test` argument is, after `--`: the tests then
+            // run in that configuration, and an analysis of another one would read its `#if`
+            // branches as the wrong live ones. Two different answers are refused, not guessed.
+            var configurationPassed = false;
+            if (PassedConfiguration(passthrough) is { } passed)
+            {
+                configurationPassed = true;
+                if (options.Configuration is { } named && !string.Equals(named, passed, StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new SetupException($"--configuration {named} and `-- ... {passed}` disagree about the configuration the tests run in. Give it once.");
+                }
+
+                options = options with { Configuration = passed };
+            }
+
+            var configurationName = options.Configuration;
 
             var isDryRun = parseResult.GetValue(dryRun);
 
@@ -250,7 +260,7 @@ public static class RunCommand
             }
 
             // First, so it lands before any `--` the caller's own arguments carry for the runner.
-            if (configurationName is not null)
+            if (configurationName is not null && !configurationPassed)
             {
                 passthrough = ["--configuration", configurationName, .. passthrough];
             }
@@ -320,6 +330,38 @@ public static class RunCommand
         ExitCodes.Deferred => "The tests that ran passed, but --budget deferred some of the selection (exit 3). This is not a pass.",
         _ => $"The tests failed (exit {exitCode}).",
     };
+
+    /// <summary>
+    /// The configuration `dotnet test` is handed in the arguments after `--`: `-c X`,
+    /// `--configuration X`, `--configuration=X` or a `Configuration` property, up to a second `--`
+    /// which belongs to the test runner.
+    /// </summary>
+    private static string? PassedConfiguration(IReadOnlyList<string> passthrough)
+    {
+        for (var i = 0; i < passthrough.Count; i++)
+        {
+            var token = passthrough[i];
+            if (token == "--")
+            {
+                return null;
+            }
+
+            if (token is "-c" or "--configuration" && i + 1 < passthrough.Count)
+            {
+                return passthrough[i + 1];
+            }
+
+            foreach (var prefix in new[] { "--configuration=", "-c=", "-p:Configuration=", "--property:Configuration=", "-property:Configuration=", "/p:Configuration=" })
+            {
+                if (token.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && token.Length > prefix.Length)
+                {
+                    return token[prefix.Length..];
+                }
+            }
+        }
+
+        return null;
+    }
 
     private static void Summarise(ParseResult parseResult, CommonOptions common, AnalysisReport report, string outcome)
     {

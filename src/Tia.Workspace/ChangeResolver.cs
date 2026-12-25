@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Text;
 using Tia.Core.Analysis;
 using Tia.Core.Caching;
@@ -326,8 +327,9 @@ internal sealed partial class ChangeResolver(PhaseClock? clock = null)
                 }
 
                 var oldSideStarted = Stopwatch.GetTimestamp();
+                var ownerParse = workspace.Projects.FirstOrDefault(p => p.Name == owner.Name)?.Project.ParseOptions as CSharpParseOptions;
                 changes.Merge(new OldSideResolver(index).Resolve(
-                    oldContent, file.OldLines, owner.Name, oldPath, ReadNewSide(absolute, file.ExistsOnNewSide && compiled.Count > 0), cancellationToken));
+                    oldContent, file.OldLines, owner.Name, oldPath, ReadNewSide(absolute, file.ExistsOnNewSide && compiled.Count > 0), ownerParse, cancellationToken));
                 clock?.Record(nameof(PhaseTimings.OldSideResolveSeconds), oldSideStarted);
             }
         }

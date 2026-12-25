@@ -36,7 +36,7 @@ public sealed record SolutionGraph(
         var path = SetupException.RequireSolution(directory, solutionPath);
         var clock = new PhaseClock();
 
-        using var workspace = await WorkspaceLoader.LoadAsync(path, directory, log, clock, cancellationToken).ConfigureAwait(false);
+        using var workspace = await WorkspaceLoader.LoadAsync(path, directory, log, clock, cancellationToken: cancellationToken).ConfigureAwait(false);
 
         // Never cached. The caller may be pointed at a repository it has no business writing
         // into, and the cache file is keyed for an analysis this is not.

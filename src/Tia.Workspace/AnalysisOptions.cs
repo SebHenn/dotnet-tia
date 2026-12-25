@@ -14,6 +14,14 @@ public sealed record AnalysisOptions
     /// </summary>
     public string? BaseRefHint { get; init; }
 
+    /// <summary>
+    /// The build configuration the tests run in, such as Release; null for the project's default.
+    /// It decides which <c>#if</c> branches exist and what the symbols are, so an analysis under
+    /// another configuration reads code the tests never ran as live and the code they did run as
+    /// disabled text, which no test is selected for (T1).
+    /// </summary>
+    public string? Configuration { get; init; }
+
     /// <summary>Solution or project to analyse. Discovered from the repository root when null.</summary>
     public string? SolutionPath { get; init; }
 

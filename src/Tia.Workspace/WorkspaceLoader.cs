@@ -89,9 +89,17 @@ public sealed class LoadedWorkspace(
     IReadOnlyList<ProjectContext> projects,
     IReadOnlyList<string> failures,
     IReadOnlyList<ForeignProject> foreignProjects,
-    IDisposable? owner)
+    IDisposable? owner,
+    IReadOnlyDictionary<string, string>? globalProperties = null)
     : IDisposable
 {
+    /// <summary>
+    /// The MSBuild global properties the workspace was opened with, for anything that evaluates a
+    /// project file again: it has to read the project as the analysis does, not as the default
+    /// configuration would.
+    /// </summary>
+    public IReadOnlyDictionary<string, string> GlobalProperties { get; } = globalProperties ?? WorkspaceLoader.GlobalPropertiesFor(null);
+
     public IReadOnlyList<ProjectContext> Projects { get; } = projects;
 
     /// <summary>Projects the workspace listed in a language this engine does not analyse.</summary>
@@ -209,11 +217,22 @@ public static class WorkspaceLoader
         string repositoryRoot,
         Action<string>? log = null,
         PhaseClock? clock = null,
+        string? configuration = null,
         CancellationToken cancellationToken = default)
     {
-        var opened = await OpenAsync(path, log, clock, cancellationToken).ConfigureAwait(false);
-        return Bind(opened.Workspace.CurrentSolution, repositoryRoot, opened.Diagnostics, null, log, clock, opened.Workspace, cancellationToken);
+        var opened = await OpenAsync(path, configuration, log, clock, cancellationToken).ConfigureAwait(false);
+        return Bind(opened.Workspace.CurrentSolution, repositoryRoot, opened.Diagnostics, null, log, clock, opened.Workspace, GlobalPropertiesFor(configuration), cancellationToken);
     }
+
+    /// <summary>
+    /// What MSBuild is told besides the project: the configuration, when one was asked for. The
+    /// project's own default (Debug) is kept when none was, so a run that never named one reads
+    /// what it always did.
+    /// </summary>
+    internal static IReadOnlyDictionary<string, string> GlobalPropertiesFor(string? configuration) =>
+        string.IsNullOrEmpty(configuration)
+            ? new Dictionary<string, string>(StringComparer.Ordinal)
+            : new Dictionary<string, string>(StringComparer.Ordinal) { ["Configuration"] = configuration };
 
     /// <summary>
     /// Everything up to and including MSBuild's evaluation, handed back still open.
@@ -224,6 +243,7 @@ public static class WorkspaceLoader
     /// </remarks>
     internal static async Task<(MSBuildWorkspace Workspace, IReadOnlyList<string> Diagnostics)> OpenAsync(
         string path,
+        string? configuration,
         Action<string>? log,
         PhaseClock? clock,
         CancellationToken cancellationToken)
@@ -234,12 +254,13 @@ public static class WorkspaceLoader
         }
 
         var diagnostics = new List<string>();
-        var workspace = MSBuildWorkspace.Create(new Dictionary<string, string>
+        var properties = new Dictionary<string, string>(GlobalPropertiesFor(configuration), StringComparer.Ordinal)
         {
             // Without this a single unloadable project type (a .esproj, a shared project) aborts
             // the whole load.
             ["SkipUnrecognizedProjects"] = "true",
-        });
+        };
+        var workspace = MSBuildWorkspace.Create(properties);
 
         workspace.SkipUnrecognizedProjects = true;
         using var failureSubscription = workspace.RegisterWorkspaceFailedHandler(args =>
@@ -298,6 +319,7 @@ public static class WorkspaceLoader
         Action<string>? log,
         PhaseClock? clock,
         IDisposable? owner,
+        IReadOnlyDictionary<string, string> globalProperties,
         CancellationToken cancellationToken)
     {
         var contexts = new List<ProjectContext>();
@@ -306,7 +328,8 @@ public static class WorkspaceLoader
         // One collection for the whole load, so a project referenced by several others is evaluated
         // once. Disposed with the workspace: an undisposed ProjectCollection keeps every evaluated
         // project alive, which on a large solution is not a small amount of memory.
-        using var propertyCollection = new Microsoft.Build.Evaluation.ProjectCollection();
+        using var propertyCollection = new Microsoft.Build.Evaluation.ProjectCollection(
+            globalProperties.ToDictionary(p => p.Key, p => p.Value, StringComparer.Ordinal));
 
         foreach (var project in solution.Projects)
         {
@@ -392,7 +415,7 @@ public static class WorkspaceLoader
         }
 
         var loaded = contexts.Select(c => c.Descriptor).ToList();
-        return new LoadedWorkspace(solution, contexts, ReadFailures(diagnostics, loaded, foreign, log), foreign, owner);
+        return new LoadedWorkspace(solution, contexts, ReadFailures(diagnostics, loaded, foreign, log), foreign, owner, globalProperties);
     }
 
     /// <summary>
