@@ -34,12 +34,44 @@ namespace Tia.Workspace.Harness;
 /// which under a parallel runner is as likely to be an unrelated test as the runaway one - so the
 /// failures it leaves behind are not evidence about what the change broke.
 /// </param>
+/// <param name="Crashed">
+/// Projects that exited non-zero although their results name no failed test: a test host that died
+/// (<c>Environment.FailFast</c>, a stack overflow, an unhandled exception on another thread) after
+/// writing part of its TRX. Also a subset of <see cref="Unobserved"/>, because everything after the
+/// crash never ran, so a "green" reading of what is left is not a reading of the suite.
+/// </param>
 public sealed record SuiteRun(
     IReadOnlyList<(string Project, string Test)> Failures,
     IReadOnlyList<string> Unobserved,
     IReadOnlyList<string> FailedProjects,
     IReadOnlyList<string> TimedOut,
-    IReadOnlyList<string> OutOfMemory);
+    IReadOnlyList<string> OutOfMemory,
+    IReadOnlyList<string>? Crashed = null)
+{
+    public IReadOnlyList<string> Crashed { get; init; } = Crashed ?? [];
+
+    /// <summary>
+    /// Why the unreadable projects are unreadable, in words that tell the reader what to do: a crash
+    /// is a test host to look at, not a package to add.
+    /// </summary>
+    public string DescribeUnobserved(string needs)
+    {
+        var crashed = Unobserved.Where(p => Crashed.Contains(p, StringComparer.Ordinal)).ToList();
+        var silent = Unobserved.Except(crashed, StringComparer.Ordinal).ToList();
+        var parts = new List<string>();
+        if (crashed.Count > 0)
+        {
+            parts.Add($"{string.Join(", ", crashed)} exited non-zero without reporting a failing test, so its test host crashed or was aborted and what it did not get to run is unknown");
+        }
+
+        if (silent.Count > 0)
+        {
+            parts.Add($"no TRX results were produced for {string.Join(", ", silent)} - {needs}");
+        }
+
+        return string.Join("; ", parts);
+    }
+}
 
 /// <summary>
 /// Runs whole test projects and reads their outcomes from TRX.
@@ -90,6 +122,7 @@ public sealed class SuiteRunner(string repositoryRoot, Action<string>? log = nul
         var failedProjects = new List<string>();
         var timedOut = new List<string>();
         var outOfMemory = new List<string>();
+        var crashed = new List<string>();
         var environment = HeapLimitEnvironment(heapLimitBytes, Environment.GetEnvironmentVariable);
 
         foreach (var project in projects)
@@ -138,12 +171,24 @@ public sealed class SuiteRunner(string repositoryRoot, Action<string>? log = nul
                     continue;
                 }
 
+                var failedHere = 0;
                 foreach (var trx in reports)
                 {
                     foreach (var failed in TrxParser.FailedTests(trx))
                     {
                         failures.Add((project.Name, failed));
+                        failedHere++;
                     }
+                }
+
+                // A non-zero exit that no failed test explains. A crashed host leaves a partial TRX
+                // behind, and reading it as "these tests passed" says nothing about the ones that
+                // never started. Unobserved, so no verdict is drawn from it (TS3).
+                if (!run.Succeeded && failedHere == 0)
+                {
+                    _log($"{project.Name} exited non-zero without a failed test in its results; its outcomes are not trusted");
+                    unobserved.Add(project.Name);
+                    crashed.Add(project.Name);
                 }
             }
             catch (TimeoutException ex)
@@ -165,7 +210,7 @@ public sealed class SuiteRunner(string repositoryRoot, Action<string>? log = nul
             }
         }
 
-        return new SuiteRun(failures, unobserved, failedProjects, timedOut, outOfMemory);
+        return new SuiteRun(failures, unobserved, failedProjects, timedOut, outOfMemory, crashed);
     }
 
     /// <summary>

@@ -252,6 +252,16 @@ public sealed class MutationHarness(AnalysisOptions options, Action<string>? log
 
         var projectGranularity = false;
 
+        // A baseline whose test host dies is not one to compare mutations against, and the
+        // project-exit-code fallback cannot help: the tests after the crash never ran, mutated or not.
+        if (preflight.Crashed.Count > 0)
+        {
+            throw new InvalidOperationException(
+                "The baseline run, before any mutation, is not trustworthy: " +
+                preflight.DescribeUnobserved("the harness needs a TRX reporter to read outcomes") +
+                ". Fix or exclude what crashes it, then run again.");
+        }
+
         if (preflight.Unobserved.Count > 0)
         {
             if (!allowProjectGranularity)
@@ -602,9 +612,9 @@ public sealed class MutationHarness(AnalysisOptions options, Action<string>? log
                 return sample with
                 {
                     Outcome = SampleOutcome.Skipped,
-                    SkipReason = $"no TRX results were produced for {string.Join(", ", suite.Unobserved)} - " +
-                                 "the harness needs Microsoft.NET.Test.Sdk (VSTest) or " +
-                                 "Microsoft.Testing.Extensions.TrxReport (Microsoft.Testing.Platform) to read outcomes",
+                    SkipReason = suite.DescribeUnobserved(
+                        "the harness needs Microsoft.NET.Test.Sdk (VSTest) or " +
+                        "Microsoft.Testing.Extensions.TrxReport (Microsoft.Testing.Platform) to read outcomes"),
                 };
             }
 

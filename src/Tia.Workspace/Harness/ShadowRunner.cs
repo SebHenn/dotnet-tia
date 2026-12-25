@@ -244,10 +244,9 @@ public sealed class ShadowRunner(AnalysisOptions options, Action<string>? log = 
                 Report = report,
                 Unobserved = suite.Unobserved,
                 FailingTests = suite.Failures.Count,
-                InconclusiveReason =
-                    $"no TRX results were produced for {string.Join(", ", suite.Unobserved)} - shadow mode needs " +
-                    "Microsoft.NET.Test.Sdk (VSTest) or Microsoft.Testing.Extensions.TrxReport " +
-                    "(Microsoft.Testing.Platform) to read outcomes",
+                InconclusiveReason = suite.DescribeUnobserved(
+                    "shadow mode needs Microsoft.NET.Test.Sdk (VSTest) or Microsoft.Testing.Extensions.TrxReport " +
+                    "(Microsoft.Testing.Platform) to read outcomes"),
             };
         }
 
