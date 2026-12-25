@@ -201,9 +201,12 @@ public sealed class GraphCache
     /// the two fragments are not interchangeable in both directions. One built without type facts
     /// is missing them, and a run that wanted them would draw its bound from an empty set and call
     /// that precision. Two files is the cheap way to make that unrepresentable.
+    /// <paramref name="configuration"/> is part of the key for the same reason: what <c>#if</c>
+    /// leaves live, and so what every fragment holds, differs between Debug and Release, and a
+    /// graph read under one is not an answer for the other (T1).
     /// </remarks>
-    public static string FileName(string solutionPath, string sdkVersion, bool typeFlow = false) =>
-        $"graph-{Hashing.Sha256Hex(solutionPath + "|" + sdkVersion + (typeFlow ? "|type-flow" : string.Empty), 16)}.bin";
+    public static string FileName(string solutionPath, string sdkVersion, bool typeFlow = false, string? configuration = null) =>
+        $"graph-{Hashing.Sha256Hex(solutionPath + "|" + sdkVersion + (typeFlow ? "|type-flow" : string.Empty) + (string.IsNullOrEmpty(configuration) ? string.Empty : "|configuration:" + configuration), 16)}.bin";
 
     public static GraphCache? TryLoad(string path, string expectedSdkVersion)
     {

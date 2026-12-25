@@ -61,8 +61,10 @@ public sealed class ResidentWorkspace : IDisposable
         Action<string>? log,
         MSBuildWorkspace workspace,
         IReadOnlyList<string> diagnostics,
-        LoadedWorkspace bound)
+        LoadedWorkspace bound,
+        string? configuration)
     {
+        Configuration = configuration;
         SolutionPath = solutionPath;
         _repositoryRoot = repositoryRoot;
         _log = log;
@@ -75,6 +77,9 @@ public sealed class ResidentWorkspace : IDisposable
 
     public string SolutionPath { get; }
 
+    /// <summary>The configuration the workspace was opened under; a different one is a different workspace.</summary>
+    public string? Configuration { get; }
+
     /// <summary>The snapshot as it currently stands. Valid until the next refresh.</summary>
     public LoadedWorkspace Current => _bound;
 
@@ -83,16 +88,17 @@ public sealed class ResidentWorkspace : IDisposable
         string repositoryRoot,
         Action<string>? log = null,
         PhaseClock? clock = null,
+        string? configuration = null,
         CancellationToken cancellationToken = default)
     {
-        var opened = await WorkspaceLoader.OpenAsync(solutionPath, log, clock, cancellationToken).ConfigureAwait(false);
+        var opened = await WorkspaceLoader.OpenAsync(solutionPath, configuration, log, clock, cancellationToken).ConfigureAwait(false);
 
         // Null owner: this class disposes the workspace, and the bound snapshot is handed to an
         // analysis that disposes what it is given.
         var bound = WorkspaceLoader.Bind(
-            opened.Workspace.CurrentSolution, repositoryRoot, opened.Diagnostics, null, log, clock, null, cancellationToken);
+            opened.Workspace.CurrentSolution, repositoryRoot, opened.Diagnostics, null, log, clock, null, WorkspaceLoader.GlobalPropertiesFor(configuration), cancellationToken);
 
-        return new ResidentWorkspace(solutionPath, repositoryRoot, log, opened.Workspace, opened.Diagnostics, bound);
+        return new ResidentWorkspace(solutionPath, repositoryRoot, log, opened.Workspace, opened.Diagnostics, bound, configuration);
     }
 
     /// <summary>
@@ -188,7 +194,7 @@ public sealed class ResidentWorkspace : IDisposable
         }
 
         _solution = solution;
-        _bound = WorkspaceLoader.Bind(solution, _repositoryRoot, _diagnostics, _descriptors, _log, clock, null, cancellationToken);
+        _bound = WorkspaceLoader.Bind(solution, _repositoryRoot, _diagnostics, _descriptors, _log, clock, null, WorkspaceLoader.GlobalPropertiesFor(Configuration), cancellationToken);
         return new RefreshOutcome(_bound, changed.Count);
     }
 
@@ -198,13 +204,13 @@ public sealed class ResidentWorkspace : IDisposable
     /// </summary>
     public async Task ReopenAsync(PhaseClock? clock = null, CancellationToken cancellationToken = default)
     {
-        var opened = await WorkspaceLoader.OpenAsync(SolutionPath, _log, clock, cancellationToken).ConfigureAwait(false);
+        var opened = await WorkspaceLoader.OpenAsync(SolutionPath, Configuration, _log, clock, cancellationToken).ConfigureAwait(false);
         var previous = _workspace;
 
         _workspace = opened.Workspace;
         _diagnostics = opened.Diagnostics;
         _bound = WorkspaceLoader.Bind(
-            opened.Workspace.CurrentSolution, _repositoryRoot, opened.Diagnostics, null, _log, clock, null, cancellationToken);
+            opened.Workspace.CurrentSolution, _repositoryRoot, opened.Diagnostics, null, _log, clock, null, WorkspaceLoader.GlobalPropertiesFor(Configuration), cancellationToken);
         _solution = _bound.Solution;
         _descriptors = Descriptors(_bound);
 

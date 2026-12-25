@@ -92,7 +92,11 @@ public static class ServerClient
         Action<string>? verbose,
         CancellationToken cancellationToken)
     {
+        // A server opens its workspace once, under the default configuration, and answers every
+        // client from it. A request that names a configuration would be answered from code read
+        // under another one, which is exactly the miss it asked to avoid, so it is not sent (T1).
         if (options.SolutionPath is not { Length: > 0 } solution ||
+            options.Configuration is { Length: > 0 } ||
             !File.Exists(ServerProtocol.StatePath(options.ResolvedCacheDirectory)))
         {
             return null;

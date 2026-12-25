@@ -64,6 +64,7 @@ public static class WatchCommand
         // there is no single document for a stream to be. `analyze --json` is the machine-readable
         // form of one analysis.
         common.AddTo(command, common.Json);
+        command.Options.Add(common.Configuration);
         command.Options.Add(run);
         command.Options.Add(failFast);
         command.Options.Add(once);
@@ -80,7 +81,12 @@ public static class WatchCommand
                 // seconds apart, and the ledger's whole job is to know what the *suite* costs.
                 RecordLedger: false)
             {
-                Passthrough = parseResult.UnmatchedTokens.ToList(),
+                // The configuration is an option of its own now, so it is no longer among the
+                // unmatched tokens; without it here the analysis would read Release and the tests
+                // run Debug (T1).
+                Passthrough = options.Configuration is { } configuration
+                    ? ["--configuration", configuration, .. parseResult.UnmatchedTokens]
+                    : parseResult.UnmatchedTokens.ToList(),
             };
 
             // Both before the solution loads, which is the expensive half of a watch session and
@@ -98,7 +104,7 @@ public static class WatchCommand
             var loadStarted = System.Diagnostics.Stopwatch.GetTimestamp();
 
             using var resident = await ResidentWorkspace
-                .OpenAsync(solutionPath, options.RepositoryRoot, options.Log, null, cancellationToken)
+                .OpenAsync(solutionPath, options.RepositoryRoot, options.Log, null, options.Configuration, cancellationToken)
                 .ConfigureAwait(false);
 
             var loadSeconds = System.Diagnostics.Stopwatch.GetElapsedTime(loadStarted).TotalSeconds;

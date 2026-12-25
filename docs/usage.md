@@ -95,6 +95,12 @@ is `solution` in the JSON.
   `run --configuration Release` instead, and both the build and every `dotnet test` use it, so the
   build keeps running alongside the analysis
   ([#117](https://github.com/SebHenn/dotnet-tia/issues/117)).
+- `analyze`, `run`, `watch` and `explain` take `--configuration`/`-c`, and the analysis reads the
+  code as that configuration compiles it. Under the default (Debug) the `#if RELEASE` branch is
+  disabled text, so an edit inside it selected nothing, and a Release build in CI then ran a test the
+  analysis never connected to the edit. Give the configuration the tests run in. A running
+  `tia server` serves the default configuration only, so a request that names one is analysed in
+  the calling process, and its cache is kept apart from the default's.
 - `analyze` and `run` take `--fail-on-untested`, which exits 1 when a changed symbol is reached by no
   test, and `--annotations`, which puts each such symbol on the pull request's diff under GitHub
   Actions or Azure Pipelines, and `--codequality <file>`, GitLab's form of the same. See
