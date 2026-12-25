@@ -12,6 +12,8 @@ suite into a missed test.
 
 ### Fixed
 
+- **`dotnet deadcode fix` gives every file back when it is cancelled or fails part-way, and no longer lists what it will not write.** With `--allow-dirty` the originals existed only in memory, so Ctrl+C during the build left deletions mixed into uncommitted work; the rewrite and the build now run under one restore that also covers an exception. A file that is not UTF-8 - UTF-16, or a legacy code page such as Windows-1252, which used to be read as UTF-8 and written back damaged - is decided before the plan is printed, kept byte for byte, and its findings are listed as kept rather than deleted.
+
 - **`dotnet deadcode fix` no longer deletes a field or property whose initializer runs code.** `static readonly IDisposable _registration = Register();` is never read, so `fix` removed it and then `Register()`; the build passed and the program did less (its output changed from `8 1 w` plus a handler message to `8 0 w`). A declaration whose initializer is anything but a value - a call, a constructor, an assignment or subscription, an await, an indexer - is now kept with the reason, and the methods only it called are judged with it still there, so they stay too. Literals, `default`, `typeof`, `nameof`, names, operators over those, array and collection creation over those, and lambdas are still taken out.
 
 - **`dotnet deadcode oracle` no longer exits 0 when it decided nothing.** When every chosen finding pointed at a place no declaration is, no deletion was tried, and the exit code read as a clean run to a script that looks only at it. It now says "inconclusive: no finding could be located" and exits 2. A run with some located findings is unchanged: its unlocated ones are listed and counted.
