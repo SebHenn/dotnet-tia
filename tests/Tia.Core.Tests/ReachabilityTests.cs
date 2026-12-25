@@ -8,13 +8,48 @@ public sealed class ReachabilityTests
     {
         var compilation = CompilationHarness.CompileValid(source);
         var graph = CompilationHarness.BuildGraph(compilation);
-        var roots = Reachability.EntryPoints(graph).Concat(CompilationRoots.AssemblyAttributes(compilation));
+        var roots = Reachability.EntryPoints(graph)
+            .Concat(CompilationRoots.AssemblyAttributes(compilation))
+            .Concat(CompilationRoots.AnnotatedRoots(compilation));
         if (library)
         {
             roots = roots.Concat(CompilationRoots.PublicApi(compilation));
         }
 
         return [.. Reachability.Sweep(graph, roots).Unreached.Select(node => node.DisplayName)];
+    }
+
+    /// <summary>
+    /// An annotation that says something outside the source uses a member keeps it. Without them a
+    /// <c>[ModuleInitializer]</c> in an application is reported, and <c>fix</c> deletes it: the build
+    /// passes and the start-up code is gone. The same source without the annotation is reported, so
+    /// it is the annotation that keeps it.
+    /// </summary>
+    [Theory]
+    [InlineData("[System.Runtime.CompilerServices.ModuleInitializer]", "internal static void Start() { }", "Holder.Start()")]
+    [InlineData("[JetBrains.Annotations.UsedImplicitly]", "internal static void Reflected() { }", "Holder.Reflected()")]
+    [InlineData("[System.Diagnostics.CodeAnalysis.DynamicDependency(\"Hidden\", typeof(Target))]", "internal static void Entry() { }", "Target.Hidden()")]
+    [InlineData("[System.Runtime.CompilerServices.UnsafeAccessor(System.Runtime.CompilerServices.UnsafeAccessorKind.Method, Name = \"Hidden\")]", "internal static extern void Reach(Target target);", "Target.Hidden()")]
+    public void A_member_an_annotation_says_something_outside_uses_is_not_reported(string annotation, string member, string kept)
+    {
+        string Source(string line) => $$"""
+            namespace JetBrains.Annotations { public sealed class UsedImplicitlyAttribute : System.Attribute { } }
+            public sealed class Target
+            {
+                private void Hidden() { }
+                public static void Make() { }
+            }
+            public static class Holder
+            {
+                {{line}}
+                {{member}}
+                public static void Used() { }
+            }
+            public static class Program { public static void Main() { Target.Make(); Holder.Used(); } }
+            """;
+
+        Assert.DoesNotContain(kept, Unreached(Source(annotation)));
+        Assert.Contains(kept, Unreached(Source(string.Empty)));
     }
 
     /// <summary>
