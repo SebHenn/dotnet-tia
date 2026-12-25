@@ -18,8 +18,9 @@ public sealed record FixPlan(
 /// Every refusal here leaves a declaration in place, so it can only make the fix smaller, never
 /// wrong: a partial type (its parts are in several files), a declarator that shares its
 /// declaration with others, a declaration whose surrounding trivia holds a preprocessor directive
-/// (removing one half of an <c>#if</c> pair breaks the file), and a file the edit would leave with a
-/// syntax error. What remains is checked once more by a real build in the command.
+/// (removing one half of an <c>#if</c> pair breaks the file), a field or property whose initializer
+/// runs code, and a file the edit would leave with a syntax error. What remains is checked once
+/// more by a real build in the command.
 /// </remarks>
 public static class DeadCodeFixer
 {
@@ -39,10 +40,34 @@ public static class DeadCodeFixer
         bool includeLowConfidence,
         CancellationToken cancellationToken = default)
     {
-        var checkable = includeLowConfidence
-            ? findings
-            : findings.Where(finding => finding.Confidence == Confidence.High).ToList();
+        // What <c>fix</c> will refuse is left out before the oracle runs, not after: a method
+        // reachable only from a kept field's initializer must be judged with that field still
+        // there, or it reads as safe to delete and the build then rejects the whole fix.
+        var checkable = (includeLowConfidence
+                ? findings
+                : findings.Where(finding => finding.Confidence == Confidence.High))
+            .Where(finding => Locate(root, projects, finding, cancellationToken) is not { Declaration: { } declaration } || Refusal(declaration) is null)
+            .ToList();
         return DeletionOracle.Check(root, projects, checkable, checkable, cancellationToken);
+    }
+
+    private static (SyntaxNode? Declaration, SyntaxTree? Tree) Locate(
+        string root,
+        IReadOnlyList<OracleProject> projects,
+        Finding finding,
+        CancellationToken cancellationToken)
+    {
+        foreach (var project in projects)
+        {
+            var tree = project.Compilation.SyntaxTrees.FirstOrDefault(candidate =>
+                string.Equals(Relative(root, candidate.FilePath), finding.File, StringComparison.OrdinalIgnoreCase));
+            if (tree is not null && DeletionOracle.Declaration(tree, finding, cancellationToken) is { } found)
+            {
+                return (found, tree);
+            }
+        }
+
+        return (null, null);
     }
 
     public static FixPlan Plan(string root, IReadOnlyList<OracleProject> projects, IReadOnlyList<Finding> findings, CancellationToken cancellationToken = default)
@@ -58,19 +83,7 @@ public static class DeadCodeFixer
                 continue;
             }
 
-            SyntaxNode? declaration = null;
-            SyntaxTree? tree = null;
-            foreach (var project in projects)
-            {
-                tree = project.Compilation.SyntaxTrees.FirstOrDefault(candidate =>
-                    string.Equals(Relative(root, candidate.FilePath), finding.File, StringComparison.OrdinalIgnoreCase));
-                if (tree is not null && DeletionOracle.Declaration(tree, finding, cancellationToken) is { } found)
-                {
-                    declaration = found;
-                    break;
-                }
-            }
-
+            var (declaration, tree) = Locate(root, projects, finding, cancellationToken);
             if (declaration is null || tree is null)
             {
                 skipped.Add((finding, "its declaration was not found in the source"));
@@ -129,11 +142,57 @@ public static class DeadCodeFixer
             return "it is an enum member, whose value others may depend on";
         }
 
+        // Deleting the declaration deletes whatever its initializer does, and that is behaviour: a
+        // never-read `static readonly IDisposable _registration = Register();` registers something.
+        // The build passes and the program's output changes, which is the worst thing this command
+        // can do. Only an initializer made of values is taken out.
+        if (InitializerOf(declaration) is { } initializer && !IsPlainValue(initializer))
+        {
+            return "its initializer runs code, which deleting it would stop";
+        }
+
         var target = declaration is VariableDeclaratorSyntax { Parent: VariableDeclarationSyntax { Parent: { } field } } ? field : declaration;
         return target.GetLeadingTrivia().Concat(target.GetTrailingTrivia()).Any(trivia => trivia.IsDirective)
             ? "a preprocessor directive sits next to it"
             : null;
     }
+
+    private static ExpressionSyntax? InitializerOf(SyntaxNode declaration) => declaration switch
+    {
+        VariableDeclaratorSyntax { Initializer: { } initializer } => initializer.Value,
+        PropertyDeclarationSyntax { Initializer: { } initializer } => initializer.Value,
+        _ => null,
+    };
+
+    /// <summary>
+    /// An expression that only produces a value: literals, <c>default</c>, <c>typeof</c>,
+    /// <c>nameof</c>, names and their members, operators over those, conditionals, casts, tuples,
+    /// array and collection creation over those, and lambdas (creating one runs nothing).
+    /// </summary>
+    /// <remarks>
+    /// Anything else - a call, a constructor, an assignment or subscription, an await, an indexer - may
+    /// run code whose effect the program relies on, so it is not plain. A refusal only leaves a
+    /// declaration in place, so an expression wrongly called not-plain costs a missed cleanup, never
+    /// a changed program.
+    /// </remarks>
+    private static bool IsPlainValue(SyntaxNode node) => node switch
+    {
+        LiteralExpressionSyntax or DefaultExpressionSyntax or TypeOfExpressionSyntax or SizeOfExpressionSyntax or SimpleNameSyntax => true,
+        InvocationExpressionSyntax { Expression: IdentifierNameSyntax { Identifier.ValueText: "nameof" } } => true,
+        ParenthesizedLambdaExpressionSyntax or SimpleLambdaExpressionSyntax or AnonymousMethodExpressionSyntax => true,
+        MemberAccessExpressionSyntax access => IsPlainValue(access.Expression),
+        ParenthesizedExpressionSyntax parenthesized => IsPlainValue(parenthesized.Expression),
+        CastExpressionSyntax cast => IsPlainValue(cast.Expression),
+        PrefixUnaryExpressionSyntax prefix => !prefix.IsKind(SyntaxKind.PreIncrementExpression) && !prefix.IsKind(SyntaxKind.PreDecrementExpression) && IsPlainValue(prefix.Operand),
+        BinaryExpressionSyntax binary => IsPlainValue(binary.Left) && IsPlainValue(binary.Right),
+        ConditionalExpressionSyntax conditional => IsPlainValue(conditional.Condition) && IsPlainValue(conditional.WhenTrue) && IsPlainValue(conditional.WhenFalse),
+        TupleExpressionSyntax tuple => tuple.Arguments.All(argument => IsPlainValue(argument.Expression)),
+        InterpolatedStringExpressionSyntax interpolated => interpolated.Contents.OfType<InterpolationSyntax>().All(part => IsPlainValue(part.Expression)),
+        ArrayCreationExpressionSyntax { Initializer: { } initializer } => initializer.Expressions.All(IsPlainValue),
+        ImplicitArrayCreationExpressionSyntax { Initializer: { } initializer } => initializer.Expressions.All(IsPlainValue),
+        CollectionExpressionSyntax collection => collection.Elements.All(element => element is ExpressionElementSyntax value && IsPlainValue(value.Expression)),
+        _ => false,
+    };
 
     private static string Relative(string root, string path) =>
         path.Length == 0 ? path : Path.GetRelativePath(root, path).Replace('\\', '/');
