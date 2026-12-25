@@ -102,6 +102,25 @@ public sealed class DeletionOracleTests
     }
 
     [Fact]
+    public void A_run_whose_every_finding_is_unlocated_decided_nothing()
+    {
+        var compilation = CompilationHarness.Compile("""
+            public static class Program
+            {
+                private static void Forgotten() { }
+                public static void Main() { }
+            }
+            """);
+        var project = new OracleProject("P", compilation, []);
+
+        var wrong = DeletionOracle.Check(Root, [project], [At(40, "Program.Nowhere()")]);
+        var mixed = DeletionOracle.Check(Root, [project], [At(40, "Program.Nowhere()"), At(3, "Program.Forgotten()")]);
+
+        Assert.True(DeletionOracle.NothingDecided(wrong));
+        Assert.False(DeletionOracle.NothingDecided(mixed));
+    }
+
+    [Fact]
     public void A_finding_that_matches_no_declaration_is_not_called_safe()
     {
         var verdict = Single("""

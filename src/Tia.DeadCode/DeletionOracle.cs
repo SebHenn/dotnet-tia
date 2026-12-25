@@ -47,6 +47,15 @@ public sealed record DeletionVerdict(Finding Finding, DeletionOutcome Outcome, I
 /// </remarks>
 public static class DeletionOracle
 {
+    /// <summary>
+    /// Whether findings were chosen and none of them could be judged: every one pointed at a place
+    /// no declaration is, so the run checked nothing. A run with some located findings is not this;
+    /// its unlocated ones are listed and counted, and failing it for one would make a measurement
+    /// run unusable.
+    /// </summary>
+    public static bool NothingDecided(IReadOnlyList<DeletionVerdict> verdicts) =>
+        verdicts.Count > 0 && verdicts.All(v => v.Outcome == DeletionOutcome.Unlocated);
+
     public const int MaxErrors = 5;
 
     /// <param name="companions">

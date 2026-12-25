@@ -138,6 +138,14 @@ public static class OracleCommand
                     $"compile-level precision {100.0 * (safe + warned) / decided:F1}% (an upper bound: a deletion that compiles can still break at run time)"));
             }
 
+            // A run that located nothing measured nothing; exit 0 would read as a pass to a script
+            // that looks only at the code (TS8).
+            if (DeletionOracle.NothingDecided(verdicts))
+            {
+                Console.Out.WriteLine("inconclusive: no finding could be located, so no deletion was tried");
+                return ExitCodes.Inconclusive;
+            }
+
             return broken == 0 ? ExitCodes.Clean : ExitCodes.Findings;
         });
 
