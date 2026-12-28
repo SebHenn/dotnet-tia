@@ -180,7 +180,9 @@ public sealed class GraphCache
     // 25: the Length, Count and Slice behind an index or range, GetPinnableReference behind fixed,
     //     operator true and false behind a condition or && and ||, and the == of a tuple
     //     comparison's elements are references (TR3).
-    private const int FormatVersion = 25;
+    // 26: a field or property initializer leads to the constructors that run it, so what it calls
+    //     reaches whoever creates the type or touches its statics.
+    private const int FormatVersion = 26;
 
     public required string SdkVersion { get; init; }
 

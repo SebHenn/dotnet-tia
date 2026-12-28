@@ -22,6 +22,16 @@ public sealed class SurfaceHashTests
     }
 
     [Fact]
+    public void Gaining_a_static_constructor_moves_the_surface()
+    {
+        // The constructor is private, so the members never show it, but a consumer that touches the
+        // type's statics keeps an edge from it in its own cached fragment.
+        Assert.NotEqual(
+            Surface("public class C { public static int S; public static int Value() => 1; }"),
+            Surface("public class C { public static int S = Value(); public static int Value() => 1; }"));
+    }
+
+    [Fact]
     public void A_private_member_is_not_part_of_the_surface()
     {
         Assert.Equal(

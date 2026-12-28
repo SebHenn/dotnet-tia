@@ -180,6 +180,11 @@ public static class ExplainQuery
             return "overload -> the test reported under its name";
         }
 
+        if (kind.HasFlag(EdgeKind.InitializerRuns))
+        {
+            return "runs inside the constructor (an initializer, or the implicit call to a base constructor)";
+        }
+
         if (kind.HasFlag(EdgeKind.Construction))
         {
             return "constructed by a container or framework -> what names its type";

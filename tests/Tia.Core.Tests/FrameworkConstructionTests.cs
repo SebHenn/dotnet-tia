@@ -103,6 +103,35 @@ public sealed class FrameworkConstructionTests
     }
 
     /// <summary>
+    /// A fixture that something else subclasses is still run only by the framework. The implicit
+    /// call from the subclass's constructor to the fixture's is not a caller in the source, and
+    /// counting it turned the framework step off for every shared fixture with a subclass.
+    /// </summary>
+    [Fact]
+    public void A_fixture_constructor_with_a_subclass_still_reaches_the_tests_that_use_it()
+    {
+        var compilation = CompilationHarness.CompileValid(CompilationHarness.XunitShim + """
+            namespace App.Tests
+            {
+                public class DatabaseFixture { public DatabaseFixture() { Rows = 3; } public int Rows { get; } }
+                public class SpecialFixture : DatabaseFixture { }
+
+                public class WidgetTests : Xunit.IClassFixture<DatabaseFixture>
+                {
+                    [Xunit.Fact] public void Works() { }
+                }
+            }
+            """);
+
+        var graph = CompilationHarness.BuildGraph(compilation);
+        new TestDiscoverer().Discover(compilation, "App.Tests", TestFramework.XUnitV2, graph);
+
+        var impacted = new ImpactSelector().Traverse(graph, [CompilationHarness.KeyOf(compilation, "App.Tests.DatabaseFixture", ".ctor")]).Impacted;
+
+        Assert.Contains(CompilationHarness.KeyOf(compilation, "App.Tests.WidgetTests", "Works"), impacted);
+    }
+
+    /// <summary>
     /// A type constructed the ordinary way keeps its constructor's ordinary reach: the code that
     /// constructs it, and not every member that merely names the type.
     /// </summary>

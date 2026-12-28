@@ -169,6 +169,11 @@ public sealed partial class ReferenceGraphBuilder
                     {
                         memberKey = key;
 
+                        if (node is PropertyDeclarationSyntax { Initializer: not null })
+                        {
+                            AddInitializerRuns(graph, declared, key);
+                        }
+
                         if (recordSites)
                         {
                             declarations.Add(SiteFor(tree, node, key, projectName, filePath, isType: false, declared));
@@ -186,6 +191,11 @@ public sealed partial class ReferenceGraphBuilder
                     if (key is not null)
                     {
                         memberKey = key;
+
+                        if (variable.Initializer is not null && declared is IFieldSymbol { IsConst: false } or IEventSymbol)
+                        {
+                            AddInitializerRuns(graph, declared, key);
+                        }
 
                         if (recordSites)
                         {
@@ -487,6 +497,7 @@ public sealed partial class ReferenceGraphBuilder
                 }
             }
 
+            AddImplicitBaseConstructorCalls(graph, type);
             AddExternalDispatchEdges(graph, type, typeKey, projectName);
             AddSerializationEdges(graph, type, typeKey, projectName);
             AddControllerActionSites(graph, type);
@@ -642,6 +653,113 @@ public sealed partial class ReferenceGraphBuilder
     }
 
     /// <summary>
+    /// A field or property initializer runs inside the constructor, not where it is written, so what
+    /// it calls changes what the constructor does and everything that names the constructor.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The references inside the initializer are recorded against the field or property, and only a
+    /// read of that member depends on it - so a test that merely constructs the type, or touches
+    /// another static member of it, had no path from a helper the initializer calls. An edge from
+    /// the member to the constructors that run it closes that: an instance initializer runs in every
+    /// instance constructor of the type, a static one in the static constructor, which
+    /// <see cref="AddStaticInitializationReference"/> already leads to whoever touches the type's
+    /// statics. A constructor that chains with <c>: this(...)</c> does not run the initializer
+    /// itself, but the edge is added to it as well, which only selects more.
+    /// </para>
+    /// <para>
+    /// Only for a member that has an initializer, and not a constant, which is never initialised at
+    /// run time. Removing the initializer is a change this edge no longer describes, so the old
+    /// side of the diff widens to the whole type when an initializer was there and is not now
+    /// (<c>OldSideResolver</c>). What this still cannot see is a creator that does not name the
+    /// constructor (<c>new T()</c> over a type parameter, a container, a collection expression) when
+    /// something else does name it, and a static initializer of a type that only a container
+    /// creates, since <c>CalledOnlyByFramework</c> in the selector follows <c>#ctor</c> and not
+    /// <c>#cctor</c>; both are documented trade-offs, not new ones.
+    /// </para>
+    /// </remarks>
+    private void AddInitializerRuns(ImpactGraph graph, ISymbol? declared, string memberKey)
+    {
+        if (declared?.ContainingType is not { } type)
+        {
+            return;
+        }
+
+        foreach (var constructor in declared.IsStatic ? type.StaticConstructors : type.InstanceConstructors)
+        {
+            AddReferenceFrom(graph, memberKey, constructor);
+        }
+    }
+
+    /// <summary>
+    /// A constructor with no <c>: base(...)</c> or <c>: this(...)</c> calls the base class's
+    /// parameterless constructor, which nothing in the source says.
+    /// </summary>
+    /// <remarks>
+    /// Without the edge, a change to what the base constructor does - its body, or an initializer it
+    /// runs - reaches whoever creates the base but not whoever creates a derived type. Every base
+    /// constructor the call could bind to is linked (a parameterless one, or one whose parameters
+    /// are all optional or <c>params</c>), a superset of the one the compiler picks.
+    /// </remarks>
+    private void AddImplicitBaseConstructorCalls(ImpactGraph graph, INamedTypeSymbol type)
+    {
+        if (type.TypeKind != TypeKind.Class || type.BaseType is not { } baseType || !IsTracked(baseType))
+        {
+            return;
+        }
+
+        foreach (var constructor in type.InstanceConstructors)
+        {
+            if (CallsBaseExplicitly(constructor))
+            {
+                continue;
+            }
+
+            foreach (var baseConstructor in baseType.InstanceConstructors)
+            {
+                if (baseConstructor.Parameters.All(parameter => parameter.IsOptional || parameter.IsParams) &&
+                    SymbolKeys.For(SymbolKeys.Normalize(baseConstructor)) is { } baseKey)
+                {
+                    AddReferenceFrom(graph, baseKey, constructor);
+                }
+            }
+        }
+    }
+
+    private static bool CallsBaseExplicitly(IMethodSymbol constructor)
+    {
+        if (constructor.IsImplicitlyDeclared)
+        {
+            return false;
+        }
+
+        foreach (var reference in constructor.DeclaringSyntaxReferences)
+        {
+            switch (reference.GetSyntax())
+            {
+                case ConstructorDeclarationSyntax { Initializer: not null }:
+                    return true;
+                case TypeDeclarationSyntax { BaseList: { } list } when list.Types.Any(t => t is PrimaryConstructorBaseTypeSyntax):
+                    return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>The edge for <paramref name="dependent"/> depending on <paramref name="referenced"/>.</summary>
+    private void AddReferenceFrom(ImpactGraph graph, string referenced, ISymbol dependent)
+    {
+        var normalized = SymbolKeys.Normalize(dependent);
+        if (normalized is null || !IsTracked(normalized) || SymbolKeys.For(normalized) is not { } key)
+        {
+            return;
+        }
+
+        graph.AddEdge(referenced, key, EdgeKind.InitializerRuns);
+    }
+
+    /// <summary>
     /// Touching a type's statics runs its static constructor, so whoever touches them depends on
     /// everything that constructor does.
     /// </summary>
@@ -672,11 +790,18 @@ public sealed partial class ReferenceGraphBuilder
             return;
         }
 
-        foreach (var initializer in referenced.ContainingType?.StaticConstructors ?? [])
+        // Creating an instance runs the static constructors of its base classes too, before the
+        // first instance of the derived class exists; touching a static member runs its own type's.
+        var constructs = referenced is IMethodSymbol { MethodKind: MethodKind.Constructor };
+
+        for (var type = referenced.ContainingType; type is not null; type = constructs ? type.BaseType : null)
         {
-            if (SymbolKeys.For(initializer) is { } initializerKey)
+            foreach (var initializer in type.StaticConstructors)
             {
-                graph.AddEdge(initializerKey, source, kind);
+                if (SymbolKeys.For(initializer) is { } initializerKey)
+                {
+                    graph.AddEdge(initializerKey, source, kind);
+                }
             }
         }
     }

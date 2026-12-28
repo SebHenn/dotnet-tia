@@ -513,8 +513,17 @@ public sealed class ImpactSelector(TypeFlowIndex? typeFlow = null)
         // construct the type, which is one more framework doing so (#125).
         var serializer = ReferenceGraphBuilder.SerializationHub(typeKey);
 
-        foreach (var (dependent, _) in graph.DependentsOf(key))
+        foreach (var (dependent, kind) in graph.DependentsOf(key))
         {
+            // A derived constructor that runs this one implicitly is not a caller either: nothing
+            // in the source names the base constructor, so a container or a fixture declaration is
+            // still the only way it runs. Counting the edge would have turned a shared fixture or
+            // a registered service off the moment anything subclassed it.
+            if (kind == EdgeKind.InitializerRuns)
+            {
+                continue;
+            }
+
             if (dependent != typeKey && dependent != serializer && graph.TryGetNode(dependent)?.ContainingTypeKey != typeKey)
             {
                 return null;

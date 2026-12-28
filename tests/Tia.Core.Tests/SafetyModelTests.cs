@@ -231,6 +231,43 @@ public sealed class SafetyModelTests
         Assert.Contains(CompilationHarness.KeyOf(compilation, "App.Derived"), changed.Keys);
     }
 
+    /// <summary>
+    /// An initializer runs in the constructors, so what it calls is connected to whoever creates the
+    /// type through an edge the new declaration carries. When the initializer is gone there is no
+    /// declaration left to carry it, and the old side has to say the type changed. Changing the
+    /// initializer's value leaves the new declaration carrying the edge, so that stays a member change.
+    /// </summary>
+    [Theory]
+    [InlineData("public int F = Seed.Make();", "public int F;", true)]
+    [InlineData("public int P { get; } = Seed.Make();", "public int P => 3;", true)]
+    [InlineData("public static int S = Seed.Make();", "public const int S = 1;", true)]
+    [InlineData("public event System.Func<int> E = Seed.Make;", "public event System.Func<int> E;", true)]
+    [InlineData("public int F = Seed.Make();", "public int F = 3;", false)]
+    // A local of the same name in a method of the type is not the field.
+    [InlineData("public int F = Seed.Make(); public int Sum() { int F = 0; return F; }", "public int F; public int Sum() { int F = 0; return F; }", true)]
+    // The initializer now runs in the instance constructors, not the static one.
+    [InlineData("public static int S = Seed.Make();", "public int S = Seed.Make();", true)]
+    public void Removing_an_initializer_widens_the_old_side_to_the_type(string old, string current, bool widens)
+    {
+        string Source(string member) => $$"""
+            namespace App
+            {
+                public static class Seed { public static int Make() => 1; }
+                public class Holder
+                {
+                    {{member}}
+                }
+            }
+            """;
+
+        var compilation = CompilationHarness.Compile(Source(current));
+        var index = SourceTypeIndex.FromGraph(CompilationHarness.BuildGraph(compilation, "App"), "App");
+
+        var changed = new OldSideResolver(index).Resolve(Source(old), [new LineRange(6, 6)], "App", "Holder.cs", Source(current));
+
+        Assert.Equal(widens, changed.Keys.Contains(CompilationHarness.KeyOf(compilation, "App.Holder")));
+    }
+
     [Fact]
     public void Editing_a_body_does_not_widen_to_the_type_while_the_member_header_is_unchanged()
     {
