@@ -108,6 +108,15 @@ public static class Reachability
                 continue;
             }
 
+            // The constructor runs an initializer; it does not use the member the initializer
+            // belongs to, and treating it so would keep every initialised field alive. Only the
+            // edge on its own: a constructor that really reads the field has an ordinary one too,
+            // and the merged kind is no longer equal to this.
+            if (kind == EdgeKind.InitializerRuns)
+            {
+                continue;
+            }
+
             // A member leading into one of its type's hubs is one that code outside the solution
             // calls on an instance: an override of a BCL virtual, an implementation of a BCL
             // interface, something a serializer reads. The impact engine asks where such an

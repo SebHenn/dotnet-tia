@@ -53,6 +53,22 @@ public sealed class ReachabilityTests
     }
 
     /// <summary>
+    /// A constructor runs a field's initializer, which the impact graph records as an edge from the
+    /// field to the constructor. The finder must not read that as the constructor using the field:
+    /// a field nothing reads is still reported when the type is constructed.
+    /// </summary>
+    [Fact]
+    public void A_field_only_its_own_initializer_touches_is_reported_although_a_constructor_runs_it()
+    {
+        var unreached = Unreached("""
+            public class Holder { private int _forgotten = 5; public int Used = 1; }
+            public static class Program { public static void Main() { System.Console.WriteLine(new Holder().Used); } }
+            """);
+
+        Assert.Contains("Holder._forgotten", unreached);
+    }
+
+    /// <summary>
     /// The graph makes every field of a test class a dependency of its tests, so an unused one was
     /// never reported (three NodaTime fields maintainers deleted). Released only when nothing names
     /// it: a data source is found by the string an attribute carries, and a test that reads a field

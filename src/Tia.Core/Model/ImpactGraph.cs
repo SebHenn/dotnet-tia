@@ -78,6 +78,16 @@ public enum EdgeKind
     /// stored in the graph: the walk follows it, and records it only to explain a path.
     /// </summary>
     Construction = 8192,
+
+    /// <summary>
+    /// What runs inside a constructor without being written in it: a field, property or event with
+    /// an initializer to the constructors that run it, and a base constructor to a derived one that
+    /// calls it implicitly. What an initializer calls is recorded against the member, and only a
+    /// read of the member depends on it; the constructor is what runs it, so whoever creates the
+    /// type has to follow. Not a caller: it does not count against a constructor being reached only
+    /// by a framework.
+    /// </summary>
+    InitializerRuns = 16384,
 }
 
 public sealed record SymbolNode

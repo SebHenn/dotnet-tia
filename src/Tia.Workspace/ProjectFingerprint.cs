@@ -254,7 +254,11 @@ public static class ProjectFingerprint
                 .Append(type.TypeKind).Append(' ')
                 .Append(type.ToDisplayString(SurfaceFormat))
                 .Append(" : ")
-                .Append(type.BaseType?.ToDisplayString(SurfaceFormat) ?? "-");
+                .Append(type.BaseType?.ToDisplayString(SurfaceFormat) ?? "-")
+                // A static constructor is private, so the members below never show one, yet whoever
+                // touches the type's statics depends on it and keeps that edge in its own fragment:
+                // a type gaining or losing one has to invalidate them.
+                .Append(type.StaticConstructors.Length > 0 ? " static-ctor" : string.Empty);
 
             foreach (var iface in type.AllInterfaces.Select(i => i.ToDisplayString(SurfaceFormat)).Order(StringComparer.Ordinal))
             {

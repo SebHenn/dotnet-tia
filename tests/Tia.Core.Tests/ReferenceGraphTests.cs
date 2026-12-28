@@ -356,6 +356,72 @@ public sealed class ReferenceGraphTests
         Assert.All(graph.Nodes.Keys, key => Assert.StartsWith("TestAsm|", key, System.StringComparison.Ordinal));
     }
 
+    /// <summary>
+    /// A helper an initializer calls runs when the type is created, not where the initializer is
+    /// written. The graph held the call against the field or property, which only a read of it
+    /// depends on, so a test that merely constructs the type - or touches another static member of
+    /// it - was not selected when the helper changed.
+    /// </summary>
+    [Theory]
+    [InlineData("public int F = Seed.Make();", "new Holder()")]
+    [InlineData("public int P { get; } = Seed.Make();", "new Holder()")]
+    [InlineData("public Dep D { get; } = new(0);", "new Holder()")]
+    [InlineData("public int F = Seed.Make(); public Holder() : this(1) { } public Holder(int x) { }", "new Holder()")]
+    [InlineData("public static int S = Seed.Make(); public static int Other() => 1;", "Holder.Other()")]
+    [InlineData("public static int S { get; } = Seed.Make(); public int Other = 1;", "new Holder()")]
+    public void A_callee_of_an_initializer_reaches_whoever_runs_the_constructor(string member, string use)
+    {
+        var compilation = CompilationHarness.CompileValid($$"""
+            namespace App
+            {
+                public class Dep { public Dep(int i) { } }
+                public static class Seed { public static int Make() => 1; }
+                public class Holder { {{member}} }
+                public class Consumer { public object Create() => {{use}}; }
+            }
+            """);
+
+        var graph = CompilationHarness.BuildGraph(compilation);
+
+        var callee = member.Contains("new(0)", System.StringComparison.Ordinal)
+            ? CompilationHarness.KeyOf(compilation, "App.Dep", ".ctor")
+            : CompilationHarness.KeyOf(compilation, "App.Seed", "Make");
+        var create = CompilationHarness.KeyOf(compilation, "App.Consumer", "Create");
+
+        Assert.Contains(create, new ImpactSelector().Traverse(graph, [callee]).Impacted);
+    }
+
+    /// <summary>
+    /// The initializer's helper reaches a derived type's creator too: the derived constructor calls
+    /// the base's without saying so, the static constructor of a base runs when a derived instance is
+    /// created, and so does an event's initializer.
+    /// </summary>
+    [Theory]
+    [InlineData("public class Holder { public int F = Seed.Make(); public Holder() { } public Holder(int x) { } } public class Derived : Holder { }", "Seed", "Make", "new Derived()")]
+    [InlineData("public class Holder { public int F = Seed.Make(); } public class Derived : Holder { public Derived(int x) { } public Derived() { } }", "Seed", "Make", "new Derived()")]
+    [InlineData("public class Holder { public static int S = Seed.Make(); } public class Derived : Holder { }", "Seed", "Make", "new Derived()")]
+    [InlineData("public class Holder { public event System.Func<int> E = Seed.Make; }", "Seed", "Make", "new Holder()")]
+    [InlineData("public class Holder { public static event System.Func<int> E = Seed.Make; public static int Other() => 1; }", "Seed", "Make", "Holder.Other()")]
+    public void An_initializer_reaches_the_creators_of_derived_types_and_of_events(string types, string type, string name, string use)
+    {
+        var compilation = CompilationHarness.CompileValid($$"""
+            namespace App
+            {
+                public static class Seed { public static int Make() => 1; }
+                {{types}}
+                public class Elsewhere { public object Create() => new Holder(); }
+                public class Consumer { public object Create() => {{use}}; }
+            }
+            """);
+
+        var graph = CompilationHarness.BuildGraph(compilation);
+
+        var seed = CompilationHarness.KeyOf(compilation, "App." + type, name);
+        var create = CompilationHarness.KeyOf(compilation, "App.Consumer", "Create");
+
+        Assert.Contains(create, new ImpactSelector().Traverse(graph, [seed]).Impacted);
+    }
+
     [Fact]
     public void Reading_a_static_member_reaches_the_type_initializer()
     {

@@ -52,6 +52,7 @@ public sealed class OldSideResolver(SourceTypeIndex typeIndex)
         // disabled text, never a node, so a neighbour's unchanged header could vouch for a member
         // the old side cannot see. With directives on either side no header comparison is made.
         var newHeaders = newFileContent is null || HasConditional(root) ? null : HeadersOf(newFileContent, parseOptions, cancellationToken);
+        var newInitialized = newFileContent is null || HasConditional(root) ? null : InitializedMembersOf(newFileContent, parseOptions, cancellationToken);
 
         foreach (var node in root.DescendantNodesAndSelf())
         {
@@ -120,7 +121,13 @@ public sealed class OldSideResolver(SourceTypeIndex typeIndex)
                 var possiblyDeleted = HeaderOf(oldFileContent, node) is { } oldHeader &&
                                       range.Intersects(HeaderLines(tree, node, lines)) &&
                                       newHeaders?.Contains(Qualified(node, oldHeader)) != true;
-                ResolveMember(node, name, possiblyDeleted, result, projectName, displayPath);
+
+                // An initializer runs in the constructors, which is where the graph connects it to
+                // whoever creates the type. One that is gone from the new file has no edge left to
+                // follow, so the type stands for it: a superset, since the type fans out to every
+                // member and so to its constructors' callers.
+                var lostInitializer = HasInitializer(node) && newInitialized?.Contains(Qualified(node, InitializerMarker + KindOf(node) + name)) != true;
+                ResolveMember(node, name, possiblyDeleted || lostInitializer, result, projectName, displayPath);
             }
 
             foreach (var (node, lines) in types)
@@ -237,6 +244,73 @@ public sealed class OldSideResolver(SourceTypeIndex typeIndex)
         }
 
         return builder.Append('|').Append(header).ToString();
+    }
+
+    private const string InitializerMarker = "initializer:";
+
+    /// <summary>
+    /// A field, event or property with an initializer. A local variable is not one: it runs in its
+    /// method, and a local sharing a field's name must not vouch for the field.
+    /// </summary>
+    private static bool HasInitializer(SyntaxNode node) =>
+        node is VariableDeclaratorSyntax { Initializer: not null, Parent.Parent: BaseFieldDeclarationSyntax } or
+            PropertyDeclarationSyntax { Initializer: not null };
+
+    /// <summary>
+    /// Whether the initializer runs in the static constructor or in the instance constructors. An
+    /// initializer that moves from one to the other has lost the edge it had, so the kind is part
+    /// of what has to be found again on the new side.
+    /// </summary>
+    private static string KindOf(SyntaxNode node)
+    {
+        var modifiers = node switch
+        {
+            VariableDeclaratorSyntax { Parent.Parent: BaseFieldDeclarationSyntax field } => field.Modifiers,
+            PropertyDeclarationSyntax property => property.Modifiers,
+            _ => default,
+        };
+
+        return modifiers.Any(modifier => modifier.IsKind(SyntaxKind.StaticKeyword)) ? "static:" : "instance:";
+    }
+
+    /// <summary>
+    /// Every field, event and property of the new file that has an initializer, by the type it is in.
+    /// Null when the file has conditional directives, which makes every old initializer count as lost.
+    /// </summary>
+    private static HashSet<string>? InitializedMembersOf(string content, CSharpParseOptions? parseOptions, CancellationToken cancellationToken)
+    {
+        var root = CSharpSyntaxTree.ParseText(content, parseOptions, cancellationToken: cancellationToken).GetRoot(cancellationToken);
+        if (HasConditional(root))
+        {
+            return null;
+        }
+
+        var initialized = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var node in root.DescendantNodes().Where(HasInitializer))
+        {
+            // A constant is folded into its users and never initialised at run time, so it carries
+            // no edge to a constructor: `static int S = Make();` becoming `const int S = 1;` has
+            // lost its initializer for this purpose.
+            if (node is VariableDeclaratorSyntax { Parent.Parent: FieldDeclarationSyntax field } &&
+                field.Modifiers.Any(modifier => modifier.IsKind(SyntaxKind.ConstKeyword)))
+            {
+                continue;
+            }
+
+            var name = node switch
+            {
+                VariableDeclaratorSyntax variable => variable.Identifier.ValueText,
+                PropertyDeclarationSyntax property => property.Identifier.ValueText,
+                _ => null,
+            };
+
+            if (name is not null && node.FirstAncestorOrSelf<BaseTypeDeclarationSyntax>() is not null)
+            {
+                initialized.Add(Qualified(node, InitializerMarker + KindOf(node) + name));
+            }
+        }
+
+        return initialized;
     }
 
     /// <summary>
