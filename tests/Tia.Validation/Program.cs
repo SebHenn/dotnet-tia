@@ -106,7 +106,37 @@ public static class Program
             return 0;
         });
 
-        var root = new RootCommand("Validation harnesses for dotnet tia.") { mutate, replay };
+        var ilcheck = new Command("ilcheck", "IL oracle. Every call the compiler emitted into the solution's own source must reach its caller in the graph.")
+        {
+            repository, solution, output,
+        };
+
+        ilcheck.SetAction(async (parseResult, cancellationToken) =>
+        {
+            var root = Path.GetFullPath(parseResult.GetValue(repository)!);
+            var solutionPath = parseResult.GetValue(solution);
+            var loaded = await SolutionGraph
+                .LoadAsync(root, solutionPath is null ? null : Path.GetFullPath(solutionPath, root), Console.Error.WriteLine, cancellationToken)
+                .ConfigureAwait(false);
+
+            // A project that did not load is references the graph does not hold, so everything
+            // that depends on it would read as unreached for the wrong reason.
+            if (loaded.Problems.Count > 0)
+            {
+                foreach (var problem in loaded.Problems)
+                {
+                    Console.Error.WriteLine($"  x {problem}");
+                }
+
+                return 2;
+            }
+
+            var result = IlOracle.Check(loaded, cancellationToken: cancellationToken);
+            await WriteAsync(parseResult.GetValue(output), IlOracle.Render(result), cancellationToken).ConfigureAwait(false);
+            return result.Missing.Count == 0 ? 0 : 1;
+        });
+
+        var root = new RootCommand("Validation harnesses for dotnet tia.") { mutate, replay, ilcheck };
         return await root.Parse(args).InvokeAsync().ConfigureAwait(false);
     }
 
